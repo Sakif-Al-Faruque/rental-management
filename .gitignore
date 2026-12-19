@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+
+# Secrets: never commit real settings, only the example
+.env
+.env.*
+!.env.example
