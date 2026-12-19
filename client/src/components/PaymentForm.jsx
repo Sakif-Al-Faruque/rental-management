@@ -2,14 +2,15 @@ import { useState } from 'react';
 import Modal from './Modal.jsx';
 import { money, today } from '../utils.js';
 
-export default function PaymentForm({ property, month, onSave, onClose }) {
+// payment: the payment to edit; leave it out to record a new one for the month
+export default function PaymentForm({ property, month, payment, onSave, onClose }) {
   const remaining = Math.max(0, property.monthly_rent - property.paid_amount);
   const [form, setForm] = useState({
-    period: month,
-    amount: remaining || property.monthly_rent,
-    paid_on: today(),
-    method: 'cash',
-    note: '',
+    period: payment?.period ?? month,
+    amount: payment?.amount ?? (remaining || property.monthly_rent),
+    paid_on: payment?.paid_on ?? today(),
+    method: payment?.method ?? 'cash',
+    note: payment?.note ?? '',
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -28,11 +29,11 @@ export default function PaymentForm({ property, month, onSave, onClose }) {
   }
 
   return (
-    <Modal title={`Record payment · ${property.name}`} onClose={onClose}>
+    <Modal title={`${payment ? 'Edit' : 'Record'} payment · ${property.name}`} onClose={onClose}>
       <form onSubmit={submit} className="form">
         <p className="muted">
-          {property.tenant_name || 'No tenant'} · Rent {money(property.monthly_rent)} · Paid this month{' '}
-          {money(property.paid_amount)}
+          {property.tenant_name || 'No tenant'} · Rent {money(property.monthly_rent)}
+          {!payment && <> · Paid this month {money(property.paid_amount)}</>}
         </p>
         <div className="row">
           <label>

@@ -1,12 +1,12 @@
-// Change this to your local currency symbol
-export const CURRENCY_SYMBOL = '$';
+// Bangladeshi taka (BDT). Change this to show another currency.
+export const CURRENCY_SYMBOL = '৳';
 
 export const money = (n) => {
   const v = Number(n || 0);
   return `${v < 0 ? '-' : ''}${CURRENCY_SYMBOL}${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 };
 
-// Short form for chart axes: $45K, -$8.2K
+// Short form for chart axes: ৳45K, -৳8.2K
 export const moneyCompact = (n) => {
   const v = Number(n || 0);
   return `${v < 0 ? '-' : ''}${CURRENCY_SYMBOL}${Math.abs(v).toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })}`;

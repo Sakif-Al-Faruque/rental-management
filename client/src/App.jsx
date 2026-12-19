@@ -2,30 +2,50 @@ import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { currentMonth } from './utils.js';
 import Footer from './components/Footer.jsx';
+import UserMenu from './components/UserMenu.jsx';
+import Cover from './components/Cover.jsx';
+import AuthPage from './pages/AuthPage.jsx';
+import DashboardPage from './pages/DashboardPage.jsx';
+import StaffPage from './pages/StaffPage.jsx';
+import ActivityPage from './pages/ActivityPage.jsx';
 import RentPage from './pages/RentPage.jsx';
 import ExpensesPage from './pages/ExpensesPage.jsx';
 import PnlPage from './pages/PnlPage.jsx';
 
+// The first page a user may open is where they start: the dashboard for the admin, Rent for staff
 const PAGES = [
+  { id: 'dashboard', label: 'Dashboard', icon: '🧭', adminOnly: true },
   { id: 'rent', label: 'Rent', icon: '💰' },
   { id: 'expenses', label: 'Expenses', icon: '🧾' },
   { id: 'pnl', label: 'Profit & Loss', icon: '📈' },
+  { id: 'staff', label: 'Staff', icon: '👥', adminOnly: true },
+  { id: 'log', label: 'Log', icon: '🕓', adminOnly: true },
 ];
 
 // The page lives in the URL hash (#rent, #expenses) so refresh and back/forward work
-const pageFromHash = () => {
-  const id = window.location.hash.replace('#', '');
-  return PAGES.some((p) => p.id === id) ? id : 'rent';
-};
+const readHash = () => window.location.hash.replace('#', '');
 
 export default function App() {
-  const [page, setPage] = useState(pageFromHash);
+  const [hash, setHash] = useState(readHash);
   const [month, setMonth] = useState(currentMonth()); // shared, so switching pages keeps the month
   const [db, setDb] = useState(null); // { connected, mode, error } from /api/health
   const [apiDown, setApiDown] = useState(false);
+  const [auth, setAuth] = useState(null); // { user, adminExists } from /api/auth/status
+  const [notice, setNotice] = useState('');
+  const [covered, setCovered] = useState(true); // the dashboard's cover; back after logging in or reloading
+  const [focusId, setFocusId] = useState(null); // property opened from the dashboard, highlighted on the Rent page
+
+  const user = auth?.user;
+  // Pages this user may open. The server enforces the same rules.
+  const pages = user ? PAGES.filter((p) => !p.adminOnly || user.role === 'admin') : [];
+  const page = pages.some((p) => p.id === hash) ? hash : pages[0]?.id;
+  const showCover = Boolean(db?.connected && page === 'dashboard' && covered);
 
   useEffect(() => {
-    const onHash = () => setPage(pageFromHash());
+    const onHash = () => {
+      setHash(readHash());
+      if (readHash() !== 'rent') setFocusId(null);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -39,6 +59,11 @@ export default function App() {
         const health = await api.health();
         if (cancelled) return;
         setApiDown(false);
+        if (health.db.connected) {
+          const status = await api.authStatus();
+          if (cancelled) return;
+          setAuth(status);
+        }
         setDb(health.db);
         if (!health.db.connected) timer = setTimeout(check, 4000);
       } catch {
@@ -54,51 +79,111 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const onLoggedOut = () => {
+      setNotice('Please log in again.');
+      api.authStatus().then(setAuth, () => setAuth({ user: null, adminExists: true }));
+    };
+    window.addEventListener('logged-out', onLoggedOut);
+    return () => window.removeEventListener('logged-out', onLoggedOut);
+  }, []);
+
+  function onLogin(loggedIn) {
+    setNotice('');
+    setCovered(true);
+    setAuth({ user: loggedIn, adminExists: true });
+  }
+
+  function openRent(property) {
+    setMonth(currentMonth()); // the dashboard is about this month
+    setFocusId(property.id);
+    window.location.hash = 'rent';
+  }
+
+  // Someone else registered while this registration page was open
+  function onAdminExists() {
+    setNotice('An admin is already registered. Please log in.');
+    setAuth({ user: null, adminExists: true });
+  }
+
+  async function logout() {
+    try {
+      await api.logout();
+      window.location.hash = 'login';
+      setNotice('');
+      setAuth({ user: null, adminExists: true });
+    } catch {
+      alert('Could not log out. Check your connection and try again.');
+    }
+  }
+
   return (
     <>
-      <nav className="navbar">
-        <div className="navbar-inner">
-          <a className="brand" href="#rent">
-            🏢 Rental Manager
-          </a>
-          <div className="nav-links">
-            {PAGES.map((p) => (
-              <a key={p.id} href={`#${p.id}`} className={page === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}>
-                <span aria-hidden="true">{p.icon}</span> {p.label}
-              </a>
-            ))}
+      {showCover && <Cover user={user} onOpen={() => setCovered(false)} />}
+      {/* inert: the page behind the cover can't be clicked or reached with the keyboard */}
+      <div className="shell" inert={showCover}>
+        <nav className="navbar">
+          <div className="navbar-inner">
+            <a className="brand" href={`#${pages[0]?.id ?? 'login'}`}>
+              🏢 Rental Manager
+            </a>
+            {user && (
+              <div className="nav-links">
+                {pages.map((p) => (
+                  <a key={p.id} href={`#${p.id}`} className={page === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}>
+                    <span aria-hidden="true">{p.icon}</span> {p.label}
+                  </a>
+                ))}
+              </div>
+            )}
+            {db?.mode === 'demo' && <span className="nav-pill" title="Changes are not saved">Demo data</span>}
+            {user && <UserMenu user={user} onLogout={logout} />}
           </div>
-          {db?.mode === 'demo' && <span className="nav-pill" title="Changes are not saved">Demo data</span>}
-        </div>
-      </nav>
+        </nav>
 
-      <main className="app">
-        {apiDown && <div className="banner error">Cannot reach the API server. Retrying…</div>}
-        {db && !db.connected && (
-          <div className="banner warn">
-            <strong>Database not connected</strong> ({db.error || 'connecting'}). Make sure {db.database} is running and the
-            database settings are correct. Retrying automatically…
-          </div>
-        )}
-        {db?.mode === 'demo' && (
-          <div className="banner info">
-            <strong>Demo mode:</strong> showing sample data because {db.database} is not connected. Changes are kept in memory
-            and reset when the server restarts. Set up the database in <code>server/.env</code> to save data.
-          </div>
-        )}
+        <main className="app">
+          {apiDown && <div className="banner error">Cannot reach the API server. Retrying…</div>}
+          {db && !db.connected && (
+            <div className="banner warn">
+              <strong>Database not connected</strong> ({db.error || 'connecting'}). Make sure {db.database} is running and the
+              database settings are correct. Retrying automatically…
+            </div>
+          )}
+          {db?.mode === 'demo' && (
+            <div className="banner info">
+              <strong>Demo mode:</strong> showing sample data because {db.database} is not connected. Changes are kept in memory
+              and reset when the server restarts. Set up the database in <code>server/.env</code> to save data.
+            </div>
+          )}
 
-        {!db?.connected ? (
-          <p className="empty">{apiDown || db ? 'Waiting for the server…' : 'Loading…'}</p>
-        ) : page === 'rent' ? (
-          <RentPage month={month} setMonth={setMonth} />
-        ) : page === 'expenses' ? (
-          <ExpensesPage month={month} setMonth={setMonth} />
-        ) : (
-          <PnlPage month={month} setMonth={setMonth} />
-        )}
-      </main>
+          {!db?.connected ? (
+            <p className="empty">{apiDown || db ? 'Waiting for the server…' : 'Loading…'}</p>
+          ) : !user ? (
+            // The key starts it again on the right tab when an admin turns out to exist
+            <AuthPage
+              key={String(auth.adminExists)}
+              adminExists={auth.adminExists}
+              notice={notice}
+              onLogin={onLogin}
+              onAdminExists={onAdminExists}
+            />
+          ) : page === 'dashboard' ? (
+            <DashboardPage user={user} covered={covered} onCover={() => setCovered(true)} onOpenRent={openRent} />
+          ) : page === 'staff' ? (
+            <StaffPage />
+          ) : page === 'log' ? (
+            <ActivityPage />
+          ) : page === 'rent' ? (
+            <RentPage user={user} focusId={focusId} month={month} setMonth={setMonth} />
+          ) : page === 'expenses' ? (
+            <ExpensesPage user={user} month={month} setMonth={setMonth} />
+          ) : (
+            <PnlPage month={month} setMonth={setMonth} />
+          )}
+        </main>
 
-      <Footer pages={PAGES} page={page} db={db} />
+        <Footer pages={pages} page={page} db={db} />
+      </div>
     </>
   );
 }

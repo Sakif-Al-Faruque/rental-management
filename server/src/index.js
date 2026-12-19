@@ -2,19 +2,28 @@ import { isProduction } from './env.js'; // first, so settings are loaded before
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import express from 'express';
-import { passwordGate } from './auth.js';
-import { initStore, storeStatus } from './store/index.js';
+import { passwordGate, requireAdmin, requireUser } from './auth.js';
+import { getStore, initStore, storeStatus } from './store/index.js';
+import authRouter from './routes/auth.js';
+import activityRouter from './routes/activity.js';
+import staffRouter from './routes/staff.js';
 import propertiesRouter from './routes/properties.js';
 import paymentsRouter from './routes/payments.js';
 import expensesRouter from './routes/expenses.js';
 import reportsRouter from './routes/reports.js';
 
 const app = express();
+if (isProduction) app.set('trust proxy', 1); // Hostinger's web server passes on the visitor's address
 const { APP_USER = 'admin', APP_PASSWORD } = process.env;
 if (APP_PASSWORD) app.use(passwordGate(APP_USER, APP_PASSWORD));
-else if (isProduction) console.warn('[auth] APP_PASSWORD is not set: anyone with the address can view and change all data.');
 
 app.use(express.json());
+
+// Private data must not stay in the browser's cache after logging out
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, db: storeStatus() });
@@ -28,6 +37,12 @@ app.use('/api', (req, res, next) => {
   }
   next();
 });
+app.use('/api/auth', authRouter);
+
+// Everything below needs a login
+app.use('/api', requireUser);
+app.use('/api/staff', requireAdmin, staffRouter); // admin only
+app.use('/api/activity', requireAdmin, activityRouter); // admin only
 app.use('/api/properties', propertiesRouter);
 app.use('/api/payments', paymentsRouter);
 app.use('/api/expenses', expensesRouter);
@@ -51,6 +66,11 @@ app.use((err, req, res, next) => {
 // If it takes longer, start anyway; the page shows the problem and keeps retrying.
 // (No top-level await: Hostinger loads the app with require(), which doesn't support it.)
 const port = process.env.PORT || 5000; // Hostinger assigns PORT
-Promise.race([initStore(), new Promise((r) => setTimeout(r, 5000))]).then(() => {
+const ready = initStore().then(async () => {
+  if (isProduction && !(await getStore().hasAdmin())) {
+    console.warn('[auth] No admin yet. Register now: the first person to open the site can become the admin.');
+  }
+}).catch((err) => console.error(err));
+Promise.race([ready, new Promise((r) => setTimeout(r, 5000))]).then(() => {
   app.listen(port, () => console.log(`[api] Listening on port ${port}`));
 });

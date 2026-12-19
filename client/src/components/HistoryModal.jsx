@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import Modal from './Modal.jsx';
+import PaymentForm from './PaymentForm.jsx';
+import { LogModal } from './ActivityList.jsx';
 import { api } from '../api.js';
 import { money, monthLabel } from '../utils.js';
 
-export default function HistoryModal({ property, onClose, onChanged }) {
+export default function HistoryModal({ isAdmin, property, onClose, onChanged }) {
   const [payments, setPayments] = useState(null);
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState(null);
+  const [logOf, setLogOf] = useState(null);
 
   useEffect(() => {
     api.listPayments(property.id).then(setPayments).catch((e) => setError(e.message));
@@ -22,7 +26,22 @@ export default function HistoryModal({ property, onClose, onChanged }) {
     }
   }
 
+  async function save(data) {
+    await api.updatePayment(editing.id, data);
+    setPayments(await api.listPayments(property.id));
+    setEditing(null);
+    onChanged();
+  }
+
   const total = (payments || []).reduce((s, p) => s + p.amount, 0);
+
+  // These take the place of the history while open; closing them returns to it
+  if (editing) return <PaymentForm property={property} payment={editing} onSave={save} onClose={() => setEditing(null)} />;
+  if (logOf) {
+    return (
+      <LogModal type="payment" id={logOf.id} name={`${property.name}, ${monthLabel(logOf.period)}`} onClose={() => setLogOf(null)} />
+    );
+  }
 
   return (
     <Modal title={`Payment history · ${property.name}`} onClose={onClose} wide>
@@ -33,6 +52,7 @@ export default function HistoryModal({ property, onClose, onChanged }) {
         <p className="empty">No payments recorded yet.</p>
       ) : (
         <>
+          <div className="table-wrap">
           <table className="table compact">
             <thead>
               <tr>
@@ -52,15 +72,26 @@ export default function HistoryModal({ property, onClose, onChanged }) {
                   <td className="capitalize">{p.method}</td>
                   <td className="muted">{p.note}</td>
                   <td className="num">{money(p.amount)}</td>
-                  <td className="num">
-                    <button className="link danger" onClick={() => remove(p)}>
-                      Delete
+                  <td className="num actions">
+                    <button className="link" onClick={() => setEditing(p)}>
+                      Edit
                     </button>
+                    {isAdmin && (
+                      <>
+                        <button className="link" onClick={() => setLogOf(p)}>
+                          Log
+                        </button>
+                        <button className="link danger" onClick={() => remove(p)}>
+                          Delete
+                        </button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
           <p className="history-total">
             Total received: <strong>{money(total)}</strong>
           </p>

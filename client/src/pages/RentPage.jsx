@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { money, ordinal, rentStatus, STATUS_LABEL } from '../utils.js';
 import PropertyForm from '../components/PropertyForm.jsx';
 import PaymentForm from '../components/PaymentForm.jsx';
 import HistoryModal from '../components/HistoryModal.jsx';
 import PeriodBar from '../components/PeriodBar.jsx';
+import { LogModal } from '../components/ActivityList.jsx';
 
 const TYPE_FILTERS = [
   ['all', 'All'],
@@ -12,7 +13,8 @@ const TYPE_FILTERS = [
   ['shop', 'Shops'],
 ];
 
-export default function RentPage({ month, setMonth }) {
+export default function RentPage({ user, focusId, month, setMonth }) {
+  const isAdmin = user.role === 'admin'; // staff see only their own rows and can't delete; the server enforces both
   const [properties, setProperties] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -22,6 +24,7 @@ export default function RentPage({ month, setMonth }) {
   const [editing, setEditing] = useState(null); // property object, or {} for new
   const [paying, setPaying] = useState(null);
   const [history, setHistory] = useState(null);
+  const [logOf, setLogOf] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -37,6 +40,12 @@ export default function RentPage({ month, setMonth }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Opened from the dashboard: show that property's row
+  const focusRow = useRef(null);
+  useEffect(() => {
+    if (!loading) focusRow.current?.scrollIntoView({ block: 'center' });
+  }, [loading, focusId]);
 
   const rows = useMemo(
     () => properties.map((p) => ({ ...p, status: rentStatus(p, month) })),
@@ -171,7 +180,7 @@ export default function RentPage({ month, setMonth }) {
           <p className="empty">Loading…</p>
         ) : visible.length === 0 ? (
           <p className="empty">
-            {properties.length === 0 ? 'No properties yet. Add your first apartment or shop.' : 'No properties match the filters.'}
+            {properties.length === 0 ? isAdmin ? 'No properties yet. Add your first apartment or shop.' : 'No properties yet. You see only the properties you add yourself.' : 'No properties match the filters.'}
           </p>
         ) : (
           <div className="table-wrap">
@@ -188,7 +197,7 @@ export default function RentPage({ month, setMonth }) {
               </thead>
               <tbody>
                 {visible.map((p) => (
-                  <tr key={p.id}>
+                  <tr key={p.id} ref={p.id === focusId ? focusRow : null} className={p.id === focusId ? 'selected' : ''}>
                     <td>
                       <div className="prop">
                         <span className={`type-icon ${p.type}`} title={p.type}>
@@ -236,9 +245,16 @@ export default function RentPage({ month, setMonth }) {
                       <button className="link" onClick={() => setEditing(p)}>
                         Edit
                       </button>
-                      <button className="link danger" onClick={() => removeProperty(p)}>
-                        Delete
-                      </button>
+                      {isAdmin && (
+                        <>
+                          <button className="link" onClick={() => setLogOf(p)}>
+                            Log
+                          </button>
+                          <button className="link danger" onClick={() => removeProperty(p)}>
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -250,7 +266,8 @@ export default function RentPage({ month, setMonth }) {
 
       {editing && <PropertyForm property={editing.id ? editing : null} onSave={saveProperty} onClose={() => setEditing(null)} />}
       {paying && <PaymentForm property={paying} month={month} onSave={savePayment} onClose={() => setPaying(null)} />}
-      {history && <HistoryModal property={history} onClose={() => setHistory(null)} onChanged={load} />}
+      {history && <HistoryModal isAdmin={isAdmin} property={history} onClose={() => setHistory(null)} onChanged={load} />}
+      {logOf && <LogModal type="property" id={logOf.id} name={logOf.name} onClose={() => setLogOf(null)} />}
     </>
   );
 }

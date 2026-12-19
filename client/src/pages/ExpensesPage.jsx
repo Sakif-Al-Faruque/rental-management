@@ -3,10 +3,12 @@ import { api } from '../api.js';
 import { CATEGORY_LABEL, EXPENSE_CATEGORIES, money, monthLabel } from '../utils.js';
 import PeriodBar from '../components/PeriodBar.jsx';
 import ExpenseForm from '../components/ExpenseForm.jsx';
+import { LogModal } from '../components/ActivityList.jsx';
 
 const GENERAL = 'general'; // filter value for building-wide expenses
 
-export default function ExpensesPage({ month, setMonth }) {
+export default function ExpensesPage({ user, month, setMonth }) {
+  const isAdmin = user.role === 'admin'; // staff see only their own rows and can't delete; the server enforces both
   const [yearMode, setYearMode] = useState(false);
   const period = yearMode ? month.slice(0, 4) : month;
   const [expenses, setExpenses] = useState([]);
@@ -17,6 +19,7 @@ export default function ExpensesPage({ month, setMonth }) {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null); // expense object, or {} for new
+  const [logOf, setLogOf] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -298,9 +301,16 @@ export default function ExpensesPage({ month, setMonth }) {
                       <button className="link" onClick={() => setEditing(e)}>
                         Edit
                       </button>
-                      <button className="link danger" onClick={() => removeExpense(e)}>
-                        Delete
-                      </button>
+                      {isAdmin && (
+                        <>
+                          <button className="link" onClick={() => setLogOf(e)}>
+                            Log
+                          </button>
+                          <button className="link danger" onClick={() => removeExpense(e)}>
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -320,6 +330,7 @@ export default function ExpensesPage({ month, setMonth }) {
         )}
       </section>
 
+      {logOf && <LogModal type="expense" id={logOf.id} name={logOf.description} onClose={() => setLogOf(null)} />}
       {editing && (
         <ExpenseForm
           expense={editing.id ? editing : null}

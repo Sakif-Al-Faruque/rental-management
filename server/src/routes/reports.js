@@ -12,7 +12,7 @@ router.get('/pnl', handle(async (req, res) => {
   const year = Number(req.query.year || new Date().getFullYear());
   if (!Number.isInteger(year) || year < 1900 || year > 9999) throw new HttpError(400, 'year must be YYYY');
 
-  const { income, expenses } = await getStore().monthlyReport();
+  const { income, expenses } = await getStore().monthlyReport(req.user);
 
   // period -> { apartment, shop, expenses: { category: amount } }
   const byPeriod = new Map();

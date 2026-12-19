@@ -92,3 +92,52 @@ export function parsePeriod(value) {
   }
   throw new HttpError(400, 'period must be YYYY-MM or YYYY');
 }
+
+// ---- Users ----
+const text = (v) => (typeof v === 'string' ? v.trim() : '');
+
+export function parsePassword(value) {
+  const password = typeof value === 'string' ? value : '';
+  if (password.length < 8 || password.length > 128) throw new HttpError(400, 'Password must be 8-128 characters');
+  return password;
+}
+
+export function parseUser(body = {}) {
+  const username = text(body.username).toLowerCase();
+  if (!/^[a-z0-9._-]{3,30}$/.test(username)) {
+    throw new HttpError(400, 'Username must be 3-30 characters: letters, numbers, dots, dashes or underscores');
+  }
+  const email = text(body.email).toLowerCase();
+  if (email.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
+  const phone = text(body.phone);
+  if (!/^\+?[0-9 ()-]{6,25}$/.test(phone) || phone.replace(/\D/g, '').length < 6) {
+    throw new HttpError(400, 'Enter a valid phone number');
+  }
+  return { username, email, phone, password: parsePassword(body.password) };
+}
+
+export function parseLogin(body = {}) {
+  const login = text(body.login).toLowerCase();
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!login || !password) throw new HttpError(400, 'Enter your username and password');
+  if (login.length > 190 || password.length > 128) throw new HttpError(401, 'Wrong username or password');
+  return { login, password };
+}
+
+export const MAX_PHOTO_BYTES = 10 * 1024;
+
+// Takes a data URL. The file's first bytes are checked, so other files can't be passed off as photos.
+export function parsePhoto(value) {
+  if (!value) throw new HttpError(400, 'Photo is required');
+  const [, type, base64] = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value) || [];
+  const bytes = Buffer.from(base64 || '', 'base64');
+  const start = bytes.toString('latin1', 0, 12);
+  const matches = {
+    jpeg: start.startsWith('\xff\xd8\xff'),
+    png: start.startsWith('\x89PNG\r\n\x1a\n'),
+    webp: start.startsWith('RIFF') && start.endsWith('WEBP'),
+  }[type];
+  if (!matches) throw new HttpError(400, 'Photo must be a JPG, PNG or WebP image');
+  if (bytes.length >= MAX_PHOTO_BYTES) throw new HttpError(400, 'Photo must be under 10 KB');
+  return value;
+}
