@@ -49,7 +49,8 @@ app.use((err, req, res, next) => {
 
 // Give the database a moment to connect, so the first visitor doesn't see a "not connected" message.
 // If it takes longer, start anyway; the page shows the problem and keeps retrying.
-await Promise.race([initStore(), new Promise((r) => setTimeout(r, 5000))]);
-
+// (No top-level await: Hostinger loads the app with require(), which doesn't support it.)
 const port = process.env.PORT || 5000; // Hostinger assigns PORT
-app.listen(port, () => console.log(`[api] Listening on port ${port}`));
+Promise.race([initStore(), new Promise((r) => setTimeout(r, 5000))]).then(() => {
+  app.listen(port, () => console.log(`[api] Listening on port ${port}`));
+});

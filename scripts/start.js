@@ -5,6 +5,8 @@
 //   node scripts/start.js   Live (Hostinger's entry file). Runs one Express server that serves both the
 //                           API and the built React app. Run `npm run build` first.
 //
+// Hostinger loads this file with require(), which fails on top-level await. Don't use it here or in server/src.
+//
 // Only Node's own modules are imported here, because in development nothing may be installed yet.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, copyFileSync, statSync } from 'node:fs';
@@ -17,7 +19,10 @@ if (development) {
   startDevelopment();
 } else {
   process.env.NODE_ENV = 'production';
-  await import('../server/src/index.js');
+  import('../server/src/index.js').catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }
 
 function needsInstall(dir) {
