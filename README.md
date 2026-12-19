@@ -25,7 +25,13 @@ This will:
 2. install dependencies (first run, or when a `package.json` changes),
 3. start the API and the React app together, and open http://localhost:5173.
 
-If your database user has a password, edit `server/.env` and set `DB_PASSWORD`. The server restarts by itself when you save the file.
+Set the database connection in `server/.env`, encoding special characters in the password (`@` = `%40`, `#` = `%23`):
+
+```
+DB_CONNECTION_URL=mysql://root:your_password@127.0.0.1:3306/rental_management
+```
+
+ The server restarts by itself when you save the file.
 
 Sample data (10 properties, 24 months of rent payments and expenses) is added to an empty database; set `SEED_SAMPLE_DATA=false` to start blank.
 
@@ -50,7 +56,7 @@ Environment variables:
 | --- | --- |
 | `NODE_ENV` | `production` |
 | `APP_USER`, `APP_PASSWORD` | The login for the whole site. **Without `APP_PASSWORD`, anyone with the address can see and change everything.** |
-| `DATABASE_URL` | Added by Hostinger: website dashboard → **Databases → Hostinger MySQL → Create → Add to app** |
+| `DB_CONNECTION_URL` | `mysql://user:password@127.0.0.1:3306/database` with your Hostinger database details. If you use Hostinger's **Add to app** button instead, it sets `DATABASE_URL`, which also works. |
 
 The app creates its tables in that database. Live, it starts empty (set `SEED_SAMPLE_DATA=true` to add the sample data) and never falls back to demo mode. Every push to the connected branch deploys again.
 
@@ -77,13 +83,10 @@ To try the live version on your computer: `npm run build`, then `npm run start:p
 
 ## Switching between MySQL and PostgreSQL
 
-Change these in `server/.env` (plus `DB_PASSWORD`) and save:
+Change `DB_CONNECTION_URL` in `server/.env` and save:
 
-| | MySQL | PostgreSQL |
-| --- | --- | --- |
-| `DB_DIALECT` | `mysql` | `postgres` |
-| `DB_PORT` | `3306` | `5432` |
-| `DB_USER` | `root` | `postgres` |
+- MySQL: `mysql://root:password@127.0.0.1:3306/rental_management`
+- PostgreSQL: `postgres://postgres:password@127.0.0.1:5432/rental_management`
 
 Both drivers are already installed. Switching starts with a new database: existing records are not copied across.
 

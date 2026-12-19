@@ -3,8 +3,8 @@
 //   database always use the SQL database, retrying until it is available
 //   memory   always use in-memory demo data
 //   When live, the default is "database", so real entries can never end up in temporary demo data.
-// DATABASE_URL (set by Hostinger's database wizard) is used if present; otherwise the DB_* settings.
-// DB_DIALECT chooses the SQL database: mysql (default) or postgres.
+// The connection comes from DB_CONNECTION_URL, or DATABASE_URL (the name Hostinger's database wizard uses).
+// Without either, the separate DB_DIALECT, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME settings are used.
 import { isProduction } from '../env.js';
 import { createSqlStore, DIALECTS } from './sql.js';
 import { createMemoryStore } from './memory.js';
@@ -12,10 +12,10 @@ import { createMemoryStore } from './memory.js';
 const env = process.env;
 
 // mysql://user:password@host:3306/database -> the same settings as the DB_* variables
-function parseDatabaseUrl(value) {
+function parseDatabaseUrl(name, value) {
   // Errors never include the value, because it contains the password and would end up in the logs
   if (!URL.canParse(value)) {
-    throw new Error('DATABASE_URL is not valid. Use mysql://user:password@host:3306/database, and encode special characters in the password.');
+    throw new Error(`${name} is not valid. Use mysql://user:password@host:3306/database, and encode special characters in the password.`);
   }
   const url = new URL(value);
   const decode = (s) => {
@@ -31,7 +31,8 @@ function parseDatabaseUrl(value) {
   };
 }
 
-const db = env.DATABASE_URL ? parseDatabaseUrl(env.DATABASE_URL) : env;
+const urlName = ['DB_CONNECTION_URL', 'DATABASE_URL'].find((name) => env[name]);
+const db = urlName ? parseDatabaseUrl(urlName, env[urlName]) : env;
 const dialect = (db.DB_DIALECT || 'mysql').toLowerCase();
 if (!Object.hasOwn(DIALECTS, dialect)) {
   throw new Error(`Unknown database type "${dialect}". Use one of: ${Object.keys(DIALECTS).join(', ')}`);
