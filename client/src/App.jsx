@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { currentMonth } from './utils.js';
+import Footer from './components/Footer.jsx';
 import RentPage from './pages/RentPage.jsx';
 import ExpensesPage from './pages/ExpensesPage.jsx';
 import PnlPage from './pages/PnlPage.jsx';
@@ -97,14 +98,7 @@ export default function App() {
         )}
       </main>
 
-      <footer className="footer">
-        <div className="footer-inner">
-          <span>🏢 Rental Manager</span>
-          <span className="muted">
-            {db?.mode === 'demo' ? 'Demo data (not saved)' : db?.mode === 'database' ? `Connected to ${db.database}` : 'Not connected'}
-          </span>
-        </div>
-      </footer>
+      <Footer pages={PAGES} page={page} db={db} />
     </>
   );
 }
