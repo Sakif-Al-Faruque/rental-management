@@ -82,7 +82,7 @@ export default function ComparisonChart({ labels, series, format, formatAxis = f
                 return <path key={s.name} d={barPath(gx + si * (barW + GAP), zero, y(v), barW)} fill={s.color} />;
               })}
               <text x={bx + band / 2} y={HEIGHT - 10} className="chart-tick" textAnchor="middle">
-                {label}
+                {band < 28 ? label[0] : label /* J F M… on phones; the tooltip has the full name */}
               </text>
               {/* hit target: the whole band, bigger than the bars */}
               <rect

@@ -150,7 +150,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .table .neg { color: var(--bad); }
 .table tfoot td { font-weight: 700; border-top: 2px solid var(--border); border-bottom: 0; padding: 10px 14px; }
 .table.compact tfoot td { padding: 8px 10px; }
-.nowrap { white-space: nowrap; }
+.nowrap, .table .num .small { white-space: nowrap; }
 .badge.category { background: #f1f3f5; color: #495057; font-weight: 500; }
 
 .bars { list-style: none; margin: 0; padding: 6px 8px 12px; }
@@ -247,6 +247,9 @@ main.app { flex: 1; width: 100%; }
 .pnl-table { font-size: 13px; }
 .pnl-table td:first-child { white-space: nowrap; min-width: 120px; }
 .pnl-table td.num, .pnl-table th.num { white-space: nowrap; }
+/* Row names stay in place while the months scroll sideways */
+.pnl-table tr > :first-child:not([colspan]) { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+.pnl-table .section-row span { position: sticky; left: 10px; }
 .pnl-table .section-row td { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: #fafbfd; padding-top: 10px; }
 .pnl-table .subtotal td { font-weight: 600; border-top: 1px solid #cfd5e0; }
 .pnl-table .total-col { background: #f6f8fc; font-weight: 600; }
@@ -365,4 +368,88 @@ main.app { flex: 1; width: 100%; }
   .cover-text { top: 27%; }
   .cover-text p { margin-top: 2px; font-size: 15px; }
   .cover-text .cover-greeting { display: none; }
+}
+
+/* ---- Phones and touch screens ---- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+#root { min-height: 100dvh; }
+.modal { max-height: 90dvh; overscroll-behavior: contain; }
+/* Keep clear of the notch and the home bar */
+.navbar { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.app { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+.footer { padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+@media (max-width: 640px), (pointer: coarse) {
+  /* iPhones zoom in on fields with text under 16px */
+  .form input, .form select, .form textarea, .toolbar select, .search, .month-bar input { font-size: 16px; min-width: 0; min-height: 42px; }
+  /* Large enough for a thumb */
+  .btn, .actions .link, .toolbar .link, .segmented button { min-height: 40px; }
+  .actions .link { padding: 2px 8px; }
+  .bar-row { min-height: 40px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .user-menu button, .password-input .link { min-height: 36px; padding-left: 10px; padding-right: 10px; }
+  .brand { padding: 7px 0; }
+  .footer-links { gap: 0 22px; }
+  .footer-links a { padding: 10px 0; }
+}
+
+@media (min-width: 641px) and (max-width: 860px) {
+  .table th, .table td { padding-left: 8px; padding-right: 8px; }
+  .actions .link { padding: 2px 4px; }
+}
+@media (max-width: 640px) {
+  .app { padding-top: 18px; padding-bottom: 40px; }
+  .page-header { gap: 12px; }
+  .page-header > .btn { width: 100%; }
+  .month-bar h2 { flex: 1; min-width: 0; }
+  .month-bar .segmented { flex: 1 1 100%; }
+  .month-bar .segmented button { flex: 1; }
+  .split .table th, .split .table td, .chart-panel .table th, .chart-panel .table td { padding-left: 6px; padding-right: 6px; }
+  .split .table.compact tfoot td { padding-left: 6px; padding-right: 6px; }
+  .split .table.compact tfoot td:first-child { padding-left: 14px; }
+  .split .table.compact tfoot td:last-child { padding-right: 14px; }
+  .split .table tr > :first-child, .chart-panel .table tr > :first-child { padding-left: 14px; }
+  .split .table tr > :last-child, .chart-panel .table tr > :last-child { padding-right: 14px; }
+  .month-bar input { flex: 1 1 100%; }
+  .toolbar .segmented, .toolbar select { flex: 1 1 140px; }
+  .toolbar .segmented { flex-basis: 100%; }
+  .toolbar .segmented button { flex: 1; padding: 6px 8px; }
+  .search { flex-basis: 100%; }
+  .cards { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .cards .card { padding: 12px 14px; }
+  .cards .card-value { font-size: 20px; }
+  .card-label { font-size: 12px; }
+  .auth-card { margin: 8px auto; padding: 18px; }
+  .modal-backdrop { padding: 10px; }
+  .modal { padding: 16px; }
+  .form-actions .btn { flex: 1; }
+  .dash-pnl .table th, .dash-pnl .table td { padding: 8px 6px; }
+  .dash-pnl .table th:first-child, .dash-pnl .table td:first-child { padding-left: 14px; }
+  .dash-pnl .table th:last-child, .dash-pnl .table td:last-child { padding-right: 14px; }
+
+  /* Wide tables become cards: one block per row, with the column name in front of each value */
+  .table.stack, .table.stack tbody, .table.stack td { display: block; }
+  .table.stack tbody tr { display: flex; flex-direction: column; }
+  .table.stack .stack-title { order: -1; }
+  .table.stack .stack-title > :first-child { font-weight: 600; }
+  .table.stack thead { display: none; }
+  .table.stack tbody tr { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .table.stack tbody tr:last-child { border-bottom: 0; }
+  .modal .table.stack tbody tr { padding: 12px 0; }
+  .table.stack tbody td { padding: 4px 0; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .table.stack tr.selected { background: #edf2ff; }
+  .table.stack td[data-label] { display: grid; grid-template-columns: 104px minmax(0, 1fr); justify-items: end; text-align: right; }
+  .table.stack td[data-label]::before { content: attr(data-label); grid-row: 1 / span 12; justify-self: start; color: var(--muted); font-size: 13px; font-weight: 400; }
+  .table.stack td[data-label] > * { grid-column: 2; }
+  .table.stack td:empty { display: none; }
+  .table.stack td.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; padding-top: 8px; }
+  .table.stack td.actions > * { margin-left: 0; }
+  .table.stack td.actions .btn { margin-right: auto; padding-left: 18px; padding-right: 18px; }
+  .table.stack tfoot, .table.stack tfoot tr { display: flex; justify-content: space-between; width: 100%; }
+  .table.stack tfoot { border-top: 2px solid var(--border); }
+  .table.stack tfoot td { border: 0; }
+}
+@media (max-width: 430px) {
+  .nav-pill { display: none; } /* the banner below says the same */
+  .nav-pill + .user-menu { margin-left: auto; }
 }

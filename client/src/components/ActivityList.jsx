@@ -82,7 +82,7 @@ export default function ActivityList({ filters, showRecord = false }) {
   return (
     <>
       <div className="table-wrap">
-        <table className="table compact log">
+        <table className="table compact log stack">
           <thead>
             <tr>
               <th>When</th>
@@ -95,23 +95,23 @@ export default function ActivityList({ filters, showRecord = false }) {
           <tbody>
             {log.entries.map((e) => (
               <tr key={e.id}>
-                <td className="nowrap">{new Date(e.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</td>
-                <td>
+                <td className="nowrap" data-label="When">{new Date(e.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                <td data-label="Who">
                   {e.username}
                   <div className="muted small">{e.role === 'admin' ? 'Admin' : 'Staff'}</div>
                 </td>
-                <td>
+                <td data-label="Action">
                   <span className={`badge log-${e.action}`}>{(e.record_type === 'payment' ? PAYMENT_ACTIONS : ACTIONS)[e.action]}</span>
                 </td>
                 {showRecord && (
-                  <td>
+                  <td data-label="Record">
                     {e.label}
                     <div className="muted small">
                       {RECORD_TYPES[e.record_type]} #{e.record_id}
                     </div>
                   </td>
                 )}
-                <td className="small">
+                <td className="small" data-label={Object.keys(e.changes).length ? 'Details' : undefined}>
                   <Changes entry={e} />
                 </td>
               </tr>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { CATEGORY_LABEL, currentMonth, EXPENSE_CATEGORIES, money, moneyCompact } from '../utils.js';
 import PeriodBar from '../components/PeriodBar.jsx';
@@ -34,6 +34,14 @@ export default function PnlPage({ month, setMonth }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [chartView, setChartView] = useState('chart');
+  const monthsRef = useRef(null);
+
+  // On narrow screens the twelve months scroll sideways: start at the current month
+  useEffect(() => {
+    const wrap = monthsRef.current;
+    const column = wrap?.querySelector('th.current-col');
+    if (wrap) wrap.scrollLeft = column ? column.offsetLeft + column.offsetWidth - wrap.clientWidth : 0;
+  }, [data]);
 
   useEffect(() => {
     let cancelled = false;
@@ -129,7 +137,7 @@ export default function PnlPage({ month, setMonth }) {
           <h3>Monthly P&amp;L · {year}</h3>
           <span className="muted small">Income is rent collected for each month</span>
         </div>
-        <div className="table-wrap">
+        <div className="table-wrap" ref={monthsRef}>
           <table className="table compact pnl-table">
             <thead>
               <tr>
@@ -144,7 +152,9 @@ export default function PnlPage({ month, setMonth }) {
             </thead>
             <tbody>
               <tr className="section-row">
-                <td colSpan={14}>Income</td>
+                <td colSpan={14}>
+                  <span>Income</span>
+                </td>
               </tr>
               <tr>
                 <td>Apartments</td>
@@ -163,7 +173,9 @@ export default function PnlPage({ month, setMonth }) {
               </tr>
 
               <tr className="section-row">
-                <td colSpan={14}>Expenses</td>
+                <td colSpan={14}>
+                  <span>Expenses</span>
+                </td>
               </tr>
               {categories.map((c) => (
                 <tr key={c}>
@@ -211,7 +223,7 @@ export default function PnlPage({ month, setMonth }) {
           <span className="muted small">Click a year to view it</span>
         </div>
         <div className="table-wrap">
-          <table className="table compact">
+          <table className="table compact stack">
             <thead>
               <tr>
                 <th>Year</th>
@@ -236,11 +248,11 @@ export default function PnlPage({ month, setMonth }) {
                       {y.year}
                       {y.year === Number(now.slice(0, 4)) && <span className="muted small"> (to date)</span>}
                     </td>
-                    <td className="num">{money(y.income)}</td>
-                    <td className="num">{money(y.expenses)}</td>
-                    <td className={`num strong ${y.profit < 0 ? 'neg' : ''}`}>{money(y.profit)}</td>
-                    <td className="num">{pct(y.profit, y.income)}</td>
-                    <td className="num">
+                    <td className="num" data-label="Income">{money(y.income)}</td>
+                    <td className="num" data-label="Expenses">{money(y.expenses)}</td>
+                    <td className={`num strong ${y.profit < 0 ? 'neg' : ''}`} data-label="Net profit">{money(y.profit)}</td>
+                    <td className="num" data-label="Margin">{pct(y.profit, y.income)}</td>
+                    <td className="num" data-label="Profit change">
                       {change === null ? (
                         <span className="muted">—</span>
                       ) : (

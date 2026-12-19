@@ -133,7 +133,7 @@ export default function StaffPage() {
             <p className="empty">No staff yet.</p>
           ) : (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table stack">
                 <thead>
                   <tr>
                     <th>Staff</th>
@@ -153,7 +153,7 @@ export default function StaffPage() {
                           </div>
                         </div>
                       </td>
-                      <td>{u.phone}</td>
+                      <td data-label="Phone">{u.phone}</td>
                       <td className="num actions">
                         <button className="link" onClick={() => setResetting(u)}>
                           New password

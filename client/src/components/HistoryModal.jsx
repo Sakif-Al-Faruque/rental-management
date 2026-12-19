@@ -53,7 +53,7 @@ export default function HistoryModal({ isAdmin, property, onClose, onChanged }) 
       ) : (
         <>
           <div className="table-wrap">
-          <table className="table compact">
+          <table className="table compact stack">
             <thead>
               <tr>
                 <th>Month</th>
@@ -67,11 +67,11 @@ export default function HistoryModal({ isAdmin, property, onClose, onChanged }) 
             <tbody>
               {payments.map((p) => (
                 <tr key={p.id}>
-                  <td>{monthLabel(p.period)}</td>
-                  <td>{p.paid_on}</td>
-                  <td className="capitalize">{p.method}</td>
-                  <td className="muted">{p.note}</td>
-                  <td className="num">{money(p.amount)}</td>
+                  <td className="strong">{monthLabel(p.period)}</td>
+                  <td data-label="Paid on">{p.paid_on}</td>
+                  <td className="capitalize" data-label="Method">{p.method}</td>
+                  <td className="muted" data-label={p.note ? 'Note' : undefined}>{p.note}</td>
+                  <td className="num" data-label="Amount">{money(p.amount)}</td>
                   <td className="num actions">
                     <button className="link" onClick={() => setEditing(p)}>
                       Edit

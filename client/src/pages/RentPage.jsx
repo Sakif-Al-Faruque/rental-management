@@ -184,7 +184,7 @@ export default function RentPage({ user, focusId, month, setMonth }) {
           </p>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table stack">
               <thead>
                 <tr>
                   <th>Property</th>
@@ -209,7 +209,7 @@ export default function RentPage({ user, focusId, month, setMonth }) {
                         </div>
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Tenant">
                       {p.tenant_name ? (
                         <>
                           <div>{p.tenant_name}</div>
@@ -219,15 +219,15 @@ export default function RentPage({ user, focusId, month, setMonth }) {
                         <span className="muted">—</span>
                       )}
                     </td>
-                    <td className="num">
+                    <td className="num" data-label="Rent">
                       <div>{money(p.monthly_rent)}</div>
                       <div className="muted small">due {ordinal(p.due_day)}</div>
                     </td>
-                    <td className="num">
+                    <td className="num" data-label="Paid">
                       <div>{money(p.paid_amount)}</div>
                       {p.last_paid_on && <div className="muted small">{p.last_paid_on}</div>}
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <span className={`badge ${p.status}`}>{STATUS_LABEL[p.status]}</span>
                       {p.status === 'partial' && (
                         <div className="muted small">{money(p.monthly_rent - p.paid_amount)} left</div>

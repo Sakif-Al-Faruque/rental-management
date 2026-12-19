@@ -245,7 +245,7 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
         <div className="panel">
           {top.length ? (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table stack">
                 <thead>
                   <tr>
                     <th>Expense</th>
@@ -261,11 +261,11 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
                         <div className="strong">{e.description}</div>
                         <div className="muted small">{e.spent_on}</div>
                       </td>
-                      <td>{e.property_name ?? <span className="muted">General</span>}</td>
-                      <td>
+                      <td data-label="Property">{e.property_name ?? <span className="muted">General</span>}</td>
+                      <td data-label="Category">
                         <span className="badge category">{CATEGORY_LABEL[e.category] || e.category}</span>
                       </td>
-                      <td className="num strong">{money(e.amount)}</td>
+                      <td className="num strong" data-label="Amount">{money(e.amount)}</td>
                     </tr>
                   ))}
                 </tbody>

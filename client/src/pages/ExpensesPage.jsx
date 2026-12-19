@@ -273,7 +273,7 @@ export default function ExpensesPage({ user, month, setMonth }) {
           <p className="empty">{expenses.length === 0 ? `No expenses recorded for ${periodName}.` : 'No expenses match the filters.'}</p>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table stack">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -287,16 +287,16 @@ export default function ExpensesPage({ user, month, setMonth }) {
               <tbody>
                 {visible.map((e) => (
                   <tr key={e.id}>
-                    <td className="nowrap">{e.spent_on}</td>
-                    <td>{e.property_name ?? <span className="muted">General</span>}</td>
-                    <td>
+                    <td className="nowrap" data-label="Date">{e.spent_on}</td>
+                    <td data-label="Property">{e.property_name ?? <span className="muted">General</span>}</td>
+                    <td data-label="Category">
                       <span className="badge category">{CATEGORY_LABEL[e.category] || e.category}</span>
                     </td>
-                    <td>
+                    <td className="stack-title">
                       <div>{e.description}</div>
                       {e.vendor && <div className="muted small">{e.vendor}</div>}
                     </td>
-                    <td className="num strong">{money(e.amount)}</td>
+                    <td className="num strong" data-label="Amount">{money(e.amount)}</td>
                     <td className="num actions">
                       <button className="link" onClick={() => setEditing(e)}>
                         Edit
