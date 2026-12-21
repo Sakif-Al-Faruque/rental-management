@@ -2,17 +2,45 @@
 // Payments are generated for the last 6 months relative to today, so the page always has data.
 
 export const sampleProperties = [
-  { name: 'Apartment 1A', type: 'apartment', address: '12 Green Road, Floor 1', monthly_rent: 18000, due_day: 5, tenant_name: 'Alex Morgan', tenant_phone: '555-0101', notes: 'Lease renews in March' },
-  { name: 'Apartment 2B', type: 'apartment', address: '12 Green Road, Floor 2', monthly_rent: 20000, due_day: 5, tenant_name: 'Sam Rivera', tenant_phone: '555-0102', notes: null },
-  { name: 'Apartment 2C', type: 'apartment', address: '12 Green Road, Floor 2', monthly_rent: 19500, due_day: 7, tenant_name: 'Priya Nair', tenant_phone: '555-0105', notes: 'Pays by bank transfer' },
-  { name: 'Apartment 3A', type: 'apartment', address: '12 Green Road, Floor 3', monthly_rent: 22000, due_day: 10, tenant_name: 'Jordan Lee', tenant_phone: '555-0106', notes: null },
-  { name: 'Apartment 3B', type: 'apartment', address: '12 Green Road, Floor 3', monthly_rent: 22000, due_day: 10, tenant_name: null, tenant_phone: null, notes: 'Repainting, available next month' },
-  { name: 'Penthouse 4A', type: 'apartment', address: '12 Green Road, Floor 4', monthly_rent: 35000, due_day: 1, tenant_name: 'Chris Taylor', tenant_phone: '555-0107', notes: 'Includes parking spot #4' },
-  { name: 'Shop G-01', type: 'shop', address: 'Market Street, Ground Floor', monthly_rent: 15000, due_day: 1, tenant_name: 'Corner Traders', tenant_phone: '555-0103', notes: null },
-  { name: 'Shop G-02', type: 'shop', address: 'Market Street, Ground Floor', monthly_rent: 12000, due_day: 1, tenant_name: 'City Pharmacy', tenant_phone: '555-0104', notes: 'Often pays late' },
-  { name: 'Shop G-03', type: 'shop', address: 'Market Street, Ground Floor', monthly_rent: 14000, due_day: 3, tenant_name: 'Fresh Bakes Cafe', tenant_phone: '555-0108', notes: null },
-  { name: 'Shop F-01', type: 'shop', address: 'Market Street, First Floor', monthly_rent: 11000, due_day: 1, tenant_name: null, tenant_phone: null, notes: 'Vacant since last tenant left' },
+  { name: 'Apartment 1A', type: 'apartment', location: 'dhaka', address: '12 Green Road, Floor 1', monthly_rent: 18000, due_day: 5, notes: 'Lease renews in March' },
+  { name: 'Apartment 2B', type: 'apartment', location: 'dhaka', address: '12 Green Road, Floor 2', monthly_rent: 20000, due_day: 5, notes: null },
+  { name: 'Apartment 2C', type: 'apartment', location: 'dhaka', address: '12 Green Road, Floor 2', monthly_rent: 19500, due_day: 7, notes: 'Pays by bank transfer' },
+  { name: 'Apartment 3A', type: 'apartment', location: 'dhaka', address: '12 Green Road, Floor 3', monthly_rent: 22000, due_day: 10, notes: null },
+  { name: 'Apartment 3B', type: 'apartment', location: 'dhaka', address: '12 Green Road, Floor 3', monthly_rent: 22000, due_day: 10, notes: 'Repainting, available next month' },
+  { name: 'Penthouse 4A', type: 'apartment', location: 'dhaka', address: '12 Green Road, Floor 4', monthly_rent: 35000, due_day: 1, notes: 'Includes parking spot #4' },
+  { name: 'Shop G-01', type: 'shop', location: 'ishwardi', address: 'Market Street, Ground Floor', monthly_rent: 15000, due_day: 1, notes: null },
+  { name: 'Shop G-02', type: 'shop', location: 'ishwardi', address: 'Market Street, Ground Floor', monthly_rent: 12000, due_day: 1, notes: 'Often pays late' },
+  { name: 'Shop G-03', type: 'shop', location: 'ishwardi', address: 'Market Street, Ground Floor', monthly_rent: 14000, due_day: 3, notes: null },
+  { name: 'Shop F-01', type: 'shop', location: 'ishwardi', address: 'Market Street, First Floor', monthly_rent: 11000, due_day: 1, notes: 'Vacant since last tenant left' },
 ];
+
+// [propertyIndex, name, phone, nid, family members, moved in (months ago), advance rent, left (months ago)]
+const TENANTS = [
+  [9, 'Old Town Books', '555-0100', '1990000010', null, 30, 22000, 8],
+  [0, 'Alex Morgan', '555-0101', '1990000011', 4, 28, 36000],
+  [1, 'Sam Rivera', '555-0102', '1990000012', 2, 26, 40000],
+  [2, 'Priya Nair', '555-0105', '1990000013', 3, 25, 39000],
+  [3, 'Jordan Lee', '555-0106', '1990000014', 5, 27, null],
+  [5, 'Chris Taylor', '555-0107', '1990000015', null, 19, 70000],
+  [6, 'Corner Traders', '555-0103', '1990000016', null, 29, 45000],
+  [7, 'City Pharmacy', '555-0104', '1990000017', null, 24, 24000],
+  [8, 'Fresh Bakes Cafe', '555-0108', '1990000018', null, 15, 42000],
+];
+
+// Returns [{ index, ...tenant }] where index points into sampleProperties.
+export const sampleTenants = (now = new Date()) =>
+  TENANTS.map(([index, name, phone, nid, family_members, since, advance_rent, left]) => ({
+    index,
+    name,
+    nid,
+    phone,
+    family_members,
+    company_name: null,
+    company_type: null,
+    onboarded_on: `${periodOf(monthStart(now, since))}-01`,
+    advance_rent,
+    left_on: left === undefined ? null : `${periodOf(monthStart(now, left))}-28`,
+  }));
 
 const METHODS = { 0: 'cash', 1: 'bank', 2: 'bank', 3: 'mobile', 5: 'bank', 6: 'mobile', 7: 'cash', 8: 'cheque' };
 
@@ -34,6 +62,7 @@ const EXCEPTIONS = {
 
 // Tenancies that are not "always occupied" over the sample history: index -> occupied(monthsAgo)
 const OCCUPIED = {
+  4: () => false, //        3B: vacant
   5: (ago) => ago < 20, //  Penthouse: tenant moved in 20 months ago
   8: (ago) => ago < 16, //  Shop G-03: tenant moved in 16 months ago
   9: (ago) => ago >= 8, //  Shop F-01: tenant left 8 months ago (now vacant)
@@ -52,7 +81,7 @@ export function samplePayments(now = new Date()) {
     const d = monthStart(now, ago);
     const period = periodOf(d);
     sampleProperties.forEach((p, index) => {
-      const occupied = OCCUPIED[index] ? OCCUPIED[index](ago) : Boolean(p.tenant_name);
+      const occupied = OCCUPIED[index] ? OCCUPIED[index](ago) : true;
       if (!occupied) return;
       // Rents went up ~5% at the start of the current year
       const rent = d.getFullYear() < now.getFullYear() ? Math.round((p.monthly_rent * 0.95) / 100) * 100 : p.monthly_rent;

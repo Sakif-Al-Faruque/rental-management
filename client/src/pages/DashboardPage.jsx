@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { CATEGORY_LABEL, currentMonth, money, monthLabel, ordinal, rentStatus, shiftMonth, STATUS_LABEL } from '../utils.js';
+import ProfitRing from '../components/ProfitRing.jsx';
+import { CATEGORY_LABEL, currentMonth, money, monthLabel, monthsDue, ordinal, rentStatus, shiftMonth, STATUS_LABEL, today, isWaiting } from '../utils.js';
 import useNow, { greeting, longDate } from '../useNow.js';
 
 const TOP_EXPENSES = 5;
@@ -27,9 +28,9 @@ function PropertyCard({ property: p, onOpen }) {
           <span className="strong">{money(p.monthly_rent)} per month</span>
         ) : (
           <>
-            <span className="strong">{money(p.monthly_rent - p.paid_amount)} to collect</span>
+            <span className="strong">{money(p.due_amount)} to collect</span>
             <span className="muted small">
-              {p.tenant_name} · due {ordinal(p.due_day)}
+              {p.tenant_name} · {p.status === 'overdue' ? monthsDue(p.due_months) : `due ${ordinal(p.due_day)}`}
             </span>
           </>
         )}
@@ -60,12 +61,13 @@ function PropertyGrid({ title, properties, empty, onOpen }) {
   );
 }
 
-// Same figures as the cards on the Rent page: empty properties are not expected to pay
+// Same figures as the cards on the Rent page: empty properties are not expected to pay, and unpaid rent of
+// earlier months is still to be collected
 function RentTotal({ monthName, properties }) {
   const rented = properties.filter((p) => p.status !== 'vacant');
   const collected = properties.reduce((s, p) => s + p.paid_amount, 0);
   const expected = rented.reduce((s, p) => s + p.monthly_rent, 0);
-  const left = rented.reduce((s, p) => s + Math.max(0, p.monthly_rent - p.paid_amount), 0);
+  const left = rented.reduce((s, p) => s + p.due_amount, 0);
   const pct = expected ? Math.min(100, Math.round((collected / expected) * 100)) : 0;
   return (
     <section className="dash-section">
@@ -149,7 +151,10 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
   const [data, setData] = useState(null); // { month, properties, expenses, pnl }
   const [error, setError] = useState('');
 
-  // Loads again when the cover opens, which can be long after the page was opened
+  const [changes, setChanges] = useState(0);
+  const [invoiceError, setInvoiceError] = useState('');
+
+  // Loads again after a withdrawal, and when the cover opens, which can be long after the page was opened
   useEffect(() => {
     let cancelled = false;
     const month = currentMonth();
@@ -163,7 +168,21 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
     return () => {
       cancelled = true;
     };
-  }, [covered]);
+  }, [covered, changes]);
+
+  async function withdraw({ amount, note }) {
+    const saved = await api.createExpense({ property_id: null, category: 'withdrawal', amount, spent_on: today(), description: note || 'Profit withdrawal' });
+    setChanges((n) => n + 1);
+    // The money is recorded by now, so a failure here must not look like a failed withdrawal
+    try {
+      setInvoiceError('');
+      const { downloadInvoice } = await import('../invoice.js');
+      await downloadInvoice(saved, user.username);
+    } catch (err) {
+      console.error(err);
+      setInvoiceError('The withdrawal is saved, but its invoice could not be made. Download it from the Expenses page.');
+    }
+  }
 
   const header = (
     <header className="page-header">
@@ -195,7 +214,7 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
   const monthName = monthLabel(month);
   const vacant = properties.filter((p) => p.status === 'vacant');
   const unpaid = properties.filter((p) => p.status in URGENCY).sort((a, b) => URGENCY[a.status] - URGENCY[b.status]);
-  const top = [...expenses].sort((a, b) => b.amount - a.amount).slice(0, TOP_EXPENSES);
+  const top = expenses.filter((e) => !isWaiting(e)).sort((a, b) => b.amount - a.amount).slice(0, TOP_EXPENSES);
   const thisMonth = pnl.current.find((m) => m.period === month);
   const lastPeriod = shiftMonth(month, -1);
   const lastMonth = [...pnl.current, ...pnl.previous].find((m) => m.period === lastPeriod);
@@ -204,26 +223,30 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
     <>
       {header}
       {error && <div className="banner error">{error}</div>}
+      {invoiceError && <div className="banner error" role="alert">{invoiceError}</div>}
 
       <RentTotal monthName={monthName} properties={properties} />
 
       <section className="dash-section">
         <h2>Profit &amp; loss</h2>
-        <div className="dash-pnl">
-          <PnlSummary
-            title="By month"
-            columns={[
-              { label: `${monthName} (to date)`, ...totals(thisMonth) },
-              { label: monthLabel(lastPeriod), ...totals(lastMonth) },
-            ]}
-          />
-          <PnlSummary
-            title="By year"
-            columns={[
-              { label: `${pnl.year} (to date)`, ...yearTotals(pnl.current) },
-              { label: String(pnl.year - 1), ...yearTotals(pnl.previous) },
-            ]}
-          />
+        <div className="dash-result">
+          <ProfitRing monthName={monthName} {...totals(thisMonth)} withdrawn={thisMonth.expenses.withdrawal ?? 0} onWithdraw={withdraw} />
+          <div className="dash-pnl">
+            <PnlSummary
+              title="By month"
+              columns={[
+                { label: `${monthName} (to date)`, ...totals(thisMonth) },
+                { label: monthLabel(lastPeriod), ...totals(lastMonth) },
+              ]}
+            />
+            <PnlSummary
+              title="By year"
+              columns={[
+                { label: `${pnl.year} (to date)`, ...yearTotals(pnl.current) },
+                { label: String(pnl.year - 1), ...yearTotals(pnl.previous) },
+              ]}
+            />
+          </div>
         </div>
       </section>
 

@@ -1,18 +1,25 @@
 import { Router } from 'express';
 import { getStore } from '../store/index.js';
 import { HttpError } from '../validate.js';
+import { pettyCashIn } from '../store/pettyCash.js';
 
 const router = Router();
 const handle = (fn) => (req, res, next) => fn(req, res).catch(next);
 const pad = (n) => String(n).padStart(2, '0');
 
 // Profit & loss. ?year=YYYY returns that year and the previous one month by month,
-// plus yearly totals for every year that has data.
+// plus yearly totals for every year that has data. Income is the rent received; petty cash is taken from it.
+// What is left of the petty cash is shown as income of its own, so the rent is shown without it: nothing counts twice.
+// Staff see only their own rows, so they don't see what is left of the petty cash.
 router.get('/pnl', handle(async (req, res) => {
   const year = Number(req.query.year || new Date().getFullYear());
   if (!Number.isInteger(year) || year < 1900 || year > 9999) throw new HttpError(400, 'year must be YYYY');
 
-  const { income, expenses } = await getStore().monthlyReport(req.user);
+  const store = getStore();
+  const [{ income, expenses }, pettyCash] = await Promise.all([
+    store.monthlyReport(req.user),
+    req.user.role === 'admin' ? store.listPettyCash() : [],
+  ]);
 
   // period -> { apartment, shop, expenses: { category: amount } }
   const byPeriod = new Map();
@@ -29,10 +36,12 @@ router.get('/pnl', handle(async (req, res) => {
   const month = (period) => {
     const e = byPeriod.get(period) || { apartment: 0, shop: 0, expenses: {} };
     const incomeTotal = e.apartment + e.shop;
+    // No more than was received can be put into the petty cash
+    const left = Math.min(Math.max(0, (pettyCashIn(pettyCash, period) ?? 0) - (e.expenses.petty_cash ?? 0)), incomeTotal);
     const expenseTotal = Object.values(e.expenses).reduce((s, v) => s + v, 0);
     return {
       period,
-      income: { apartment: e.apartment, shop: e.shop, total: incomeTotal },
+      income: { rent: incomeTotal - left, petty_cash: left, total: incomeTotal },
       expenses: { ...e.expenses, total: expenseTotal },
       profit: incomeTotal - expenseTotal,
     };

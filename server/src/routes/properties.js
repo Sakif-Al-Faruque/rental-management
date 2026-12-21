@@ -38,6 +38,13 @@ router.delete('/:id', requireAdmin, handle(async (req, res) => {
   res.status(204).end();
 }));
 
+// The current tenant left: keeps them as a past tenant and makes the property vacant. Body: { tenant_id }
+router.post('/:id/archive-tenant', handle(async (req, res) => {
+  const row = await getStore().archiveTenant(parseId(req.params.id), parseId(req.body?.tenant_id), req.user);
+  if (!row) throw new HttpError(404, 'Property not found');
+  res.json(row);
+}));
+
 // Payment history for one property
 router.get('/:id/payments', handle(async (req, res) => {
   const id = parseId(req.params.id);

@@ -1,8 +1,12 @@
 // In-memory store with the same interface as the SQL store.
 // Used as a demo when the SQL database is not available. Changes are lost when the server restarts.
-import { HttpError } from '../validate.js';
-import { canSee, logEntry } from './activity.js';
-import { sampleProperties, samplePayments, sampleExpenses } from './sampleData.js';
+import { HttpError, todayInBangladesh } from '../validate.js';
+import { collectionChanged, MOVED, paymentInfo, SENT, STEPS, stepValues, sumOf, undoValues, UNSENT } from './transfers.js';
+import { canSee, logEntry, tenantEntry, tenantInfo, dueChanged, NO_DEED, TENANT_CHANGED } from './activity.js';
+import { currentPeriod, duesOf, planCharges } from './dues.js';
+import { CATEGORY_EXISTS, checkDecision, checkModify, checkPending, isSpent } from './requests.js';
+import { FILE_KINDS, makeCode, memoFileName, tenantFileName } from './naming.js';
+import { sampleProperties, sampleTenants, samplePayments, sampleExpenses } from './sampleData.js';
 
 const TYPE_ORDER = { apartment: 0, shop: 1 };
 const stamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -10,36 +14,62 @@ const copy = (o) => (o ? { ...o } : null);
 
 export function createMemoryStore() {
   let properties = [];
+  let tenants = [];
+  let nextTenantId = 1;
+  let files = []; // { tenant_id, kind, file_name, data }
   let payments = [];
+  let charges = []; // { property_id, tenant_id, period, amount }, see dues.js
   let nextPropertyId = 1;
   let nextPaymentId = 1;
   let expenses = [];
   let nextExpenseId = 1;
+  const categories = []; // { name, petty_cash }
+  const pettyCash = new Map(); // YYYY-MM -> amount
+  let memos = []; // { expense_id, file_name, data }
   let users = [];
   let sessions = [];
   let nextUserId = 1;
   const activity = [];
   let nextActivityId = 1;
 
-  for (const p of sampleProperties) properties.push({ id: nextPropertyId++, ...p, created_by: null, created_at: stamp() });
+  const newCode = (values, added = new Date()) => {
+    const code = makeCode(values, added);
+    return properties.some((p) => p.code === code) ? newCode(values, added) : code;
+  };
+
+  for (const p of sampleProperties) properties.push({ id: nextPropertyId++, code: newCode(p), ...p, created_by: null, created_at: stamp() });
+  for (const { index, ...t } of sampleTenants()) {
+    tenants.push({ id: nextTenantId++, property_id: properties[index].id, passport: null, ...t, created_at: stamp() });
+  }
   for (const { index, ...pay } of samplePayments()) {
-    payments.push({ id: nextPaymentId++, property_id: properties[index].id, ...pay, created_by: null, created_at: stamp() });
+    payments.push({ id: nextPaymentId++, property_id: properties[index].id, ...pay, ...UNSENT, created_by: null, created_at: stamp() });
   }
   for (const { index, ...exp } of sampleExpenses()) {
-    expenses.push({ id: nextExpenseId++, property_id: index === null ? null : properties[index].id, ...exp, created_by: null, created_at: stamp() });
+    expenses.push({ id: nextExpenseId++, property_id: index === null ? null : properties[index].id, ...exp, status: null, petty_cash: null, created_by: null, created_at: stamp() });
   }
 
-  // Adds property_name/property_type like the SQL join does
+  // Adds the property's name, type and ID like the SQL join does
+  // See sql.js
+  const userName = (id) => (id === null ? null : (users.find((u) => u.id === id) ?? activity.findLast((x) => x.user_id === id))?.username ?? null);
   const withProperty = (e) => {
     const p = properties.find((x) => x.id === e.property_id);
-    return { ...e, property_name: p?.name ?? null, property_type: p?.type ?? null };
+    return { ...e, property_name: p?.name ?? null, property_type: p?.type ?? null, property_code: p?.code ?? null };
+  };
+  const fullTenant = (t) => {
+    const nameOf = (kind) => files.find((f) => f.tenant_id === t.id && f.kind === kind)?.file_name ?? null;
+    return { ...withProperty(t), nid_file: nameOf('nid'), passport_file: nameOf('passport'), deed_file: nameOf('deed') };
+  };
+
+  const fullExpense = (e) => ({ ...withProperty(e), memo_file: memos.find((m) => m.expense_id === e.id)?.file_name ?? null });
+  const saveMemo = (expense_id, data) => {
+    if (data) memos = [...memos.filter((m) => m.expense_id !== expense_id), { expense_id, file_name: memoFileName(expense_id), data }];
   };
 
   const addActivity = (entries) => {
     for (const e of entries) activity.push({ id: nextActivityId++, ...e, created_at: new Date().toISOString() });
   };
   // Adds the property name where it applies
-  const full = (type, row) => (type === 'property' ? { ...row } : withProperty(row));
+  const full = (type, row) => (type === 'property' ? { ...row } : type === 'tenant' ? fullTenant(row) : type === 'expense' ? fullExpense(row) : withProperty(row));
 
   const create = (type, rows, id, values, actor) => {
     const row = { id, ...values, created_by: actor.id, created_at: stamp() };
@@ -48,58 +78,204 @@ export function createMemoryStore() {
     addActivity([logEntry(actor, 'create', type, result, {}, result)]);
     return result;
   };
-  const update = (type, rows, id, values, actor) => {
+  // change(), if given, makes more changes that belong to this one; replaced: see sql.js
+  const update = (type, rows, id, values, actor, change, replaced = []) => {
     const row = rows.find((x) => x.id === id && canSee(actor, x));
     if (!row) return null;
     const before = full(type, row);
     Object.assign(row, values);
+    change?.();
     const after = full(type, row);
     const entry = logEntry(actor, 'update', type, after, before, after);
+    for (const f of replaced) entry.changes[f] = [before[f], after[f]];
     if (Object.keys(entry.changes).length) addActivity([entry]);
     return after;
   };
   const logDelete = (type, rows, actor) =>
     addActivity(rows.map((x) => full(type, x)).map((x) => logEntry(actor, 'delete', type, x, x, {})));
 
+  // See setTenant in sql.js
+  const currentTenant = (property_id) => tenants.find((t) => t.property_id === property_id && !t.left_on);
+  const saveFiles = (tenant, added) => {
+    const { code } = properties.find((p) => p.id === tenant.property_id);
+    for (const kind of FILE_KINDS) {
+      const old = files.find((f) => f.tenant_id === tenant.id && f.kind === kind);
+      if (!added[kind] && !old) continue;
+      const file_name = tenantFileName(tenant, kind, code);
+      if (!file_name) continue;
+      const values = { file_name, ...(added[kind] && { data: added[kind] }) };
+      if (old) Object.assign(old, values);
+      else files.push({ tenant_id: tenant.id, kind, ...values });
+    }
+  };
+  const changeTenant = (row, { files: added = {}, ...values }, actor) => {
+    if (row.left_on && added.deed) throw new HttpError(400, NO_DEED);
+    const before = fullTenant(row);
+    Object.assign(row, values);
+    if (values.left_on) files = files.filter((f) => f.tenant_id !== row.id || f.kind !== 'deed');
+    saveFiles(row, added);
+    const after = fullTenant(row);
+    const entry = tenantEntry(actor, before, after, added);
+    if (Object.keys(entry.changes).length) addActivity([entry]);
+    return after;
+  };
+  const archive = (row, actor) => changeTenant(row, { left_on: todayInBangladesh() }, actor);
+  const checkTenant = (tenant, current) => {
+    if (tenant && tenant.id !== (current?.id ?? null)) throw new HttpError(409, TENANT_CHANGED);
+  };
+  const setTenant = (property_id, tenant, actor) => {
+    const current = currentTenant(property_id);
+    if (tenant === undefined || (tenant === null && !current)) return;
+    if (tenant === null) return archive(current, actor);
+    const { id, ...values } = tenant;
+    if (current) return changeTenant(current, values, actor);
+    const { files: added = {}, ...details } = values;
+    const row = { id: nextTenantId++, property_id, ...details, left_on: null, created_at: stamp() };
+    tenants.push(row);
+    saveFiles(row, added);
+    addActivity([logEntry(actor, 'create', 'tenant', fullTenant(row), {}, fullTenant(row))]);
+  };
+
+  // See chargeRents in sql.js
+  const aboutRent = (p) => {
+    const paid = new Map();
+    for (const x of payments) if (x.property_id === p.id) paid.set(x.period, (paid.get(x.period) ?? 0) + x.amount);
+    return { rent: p.monthly_rent, tenant: currentTenant(p.id) ?? null, charges: charges.filter((c) => c.property_id === p.id), paid };
+  };
+  const chargeRent = (p) => {
+    const now = aboutRent(p);
+    const { add, take, drop } = planCharges(now);
+    for (const c of take) c.tenant_id = now.tenant.id;
+    charges = charges.filter((c) => !drop.includes(c));
+    for (const c of add) charges.push({ ...c, property_id: p.id, tenant_id: now.tenant.id });
+  };
+
   return {
     async listProperties(month, actor) {
+      properties.forEach(chargeRent);
       return properties
         .filter((p) => canSee(actor, p))
         .map((p) => {
           const paid = payments.filter((x) => x.property_id === p.id && x.period === month && canSee(actor, x));
           return {
             ...p,
-            paid_amount: paid.reduce((s, x) => s + x.amount, 0),
-            last_paid_on: paid.map((x) => x.paid_on).sort().pop() ?? null,
+            ...tenantInfo(tenants.filter((t) => t.property_id === p.id).map(fullTenant)),
+            ...paymentInfo(paid, userName),
+            ...duesOf({ ...aboutRent(p), month }),
           };
         })
         .sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     },
     getProperty: async (id, actor) => copy(properties.find((p) => p.id === id && canSee(actor, p))),
-    createProperty: async (p, actor) => create('property', properties, nextPropertyId++, p, actor),
-    updateProperty: async (id, p, actor) => update('property', properties, id, p, actor),
+    async createProperty({ tenant, ...p }, actor) {
+      checkTenant(tenant, null);
+      const row = create('property', properties, nextPropertyId++, { code: newCode(p), ...p }, actor);
+      setTenant(row.id, tenant, actor);
+      return row;
+    },
+    async updateProperty(id, { tenant, ...p }, actor) {
+      if (!properties.some((x) => x.id === id && canSee(actor, x))) return null;
+      checkTenant(tenant, currentTenant(id));
+      chargeRent(properties.find((x) => x.id === id)); // at the old rent
+      const row = update('property', properties, id, p, actor);
+      const now = currentPeriod();
+      if (!payments.some((x) => x.property_id === id && x.period === now)) {
+        for (const c of charges) if (c.property_id === id && c.period === now) c.amount = p.monthly_rent;
+      }
+      setTenant(id, tenant, actor);
+      return row;
+    },
     async deleteProperty(id, actor) {
       const row = properties.find((p) => p.id === id && canSee(actor, p));
       if (!row) return false;
       logDelete('property', [row], actor);
+      logDelete('tenant', tenants.filter((x) => x.property_id === id), actor);
       logDelete('payment', payments.filter((x) => x.property_id === id), actor);
       logDelete('expense', expenses.filter((x) => x.property_id === id), actor);
       properties = properties.filter((p) => p.id !== id);
+      tenants = tenants.filter((x) => x.property_id !== id);
+      files = files.filter((f) => tenants.some((t) => t.id === f.tenant_id));
       payments = payments.filter((x) => x.property_id !== id);
+      charges = charges.filter((x) => x.property_id !== id);
       expenses = expenses.filter((x) => x.property_id !== id);
+      memos = memos.filter((m) => expenses.some((x) => x.id === m.expense_id));
       return true;
     },
+    async listTenants(actor) {
+      const mine = new Map(properties.filter((p) => canSee(actor, p)).map((p) => [p.id, p]));
+      return tenants
+        .filter((t) => mine.has(t.property_id))
+        .sort((a, b) => b.id - a.id)
+        .map((t) => ({ ...fullTenant(t), property_location: mine.get(t.property_id).location }));
+    },
+    async getTenantFile(id, kind, actor) {
+      const row = tenants.find((t) => t.id === id);
+      const file = files.find((f) => f.tenant_id === id && f.kind === kind);
+      if (!row || !file || !properties.some((p) => p.id === row.property_id && canSee(actor, p))) return null;
+      return { tenant: fullTenant(row), file_name: file.file_name, data: file.data };
+    },
+    async updateTenant(id, values, actor) {
+      const row = tenants.find((t) => t.id === id);
+      if (!row || !properties.some((p) => p.id === row.property_id && canSee(actor, p))) return null;
+      return changeTenant(row, values, actor);
+    },
+    async archiveTenant(propertyId, tenantId, actor) {
+      if (!properties.some((p) => p.id === propertyId && canSee(actor, p))) return null;
+      const current = currentTenant(propertyId);
+      if (current?.id !== tenantId) throw new HttpError(409, TENANT_CHANGED);
+      return archive(current, actor);
+    },
+
     async listPayments(propertyId, actor) {
       return payments
         .filter((x) => x.property_id === propertyId && canSee(actor, x))
         .sort((a, b) => b.period.localeCompare(a.period) || b.paid_on.localeCompare(a.paid_on) || b.id - a.id)
-        .map(withProperty);
+        .map((x) => ({ ...withProperty(x), collected_by: userName(x.created_by), sent_by: userName(x.sent_by), received_by: userName(x.received_by) }));
     },
-    createPayment: async (p, actor) => create('payment', payments, nextPaymentId++, p, actor),
-    updatePayment: async (id, p, actor) => update('payment', payments, id, p, actor),
+    // See sql.js
+    async createPayments(list, actor) {
+      for (const p of list) {
+        const property = properties.find((x) => x.id === p.property_id && canSee(actor, x));
+        if (!property) throw new HttpError(404, 'Property not found');
+        chargeRent(property);
+        if (duesOf({ ...aboutRent(property), month: p.period }).due_amount !== p.amount) throw new HttpError(409, dueChanged(property.name));
+      }
+      for (const p of list) create('payment', payments, nextPaymentId++, { ...p, ...UNSENT }, actor);
+      return { count: list.length };
+    },
+    createPayment: async (p, actor) => create('payment', payments, nextPaymentId++, { ...p, ...UNSENT }, actor),
+    // See sql.js
+    async movePayments(step, { period, items, values }, actor) {
+      const names = items.map((x) => properties.find((p) => p.id === x.property_id && canSee(actor, p))?.name);
+      if (names.includes(undefined)) throw new HttpError(404, 'Property not found');
+      const found = items.map((x) => payments.filter((p) => p.property_id === x.property_id && p.period === period && p.status === STEPS[step].from && canSee(actor, p)));
+      items.forEach((x, i) => {
+        if (sumOf(found[i]) !== x.amount) throw new HttpError(409, collectionChanged(names[i]));
+      });
+      const rows = found.flat().sort((a, b) => a.id - b.id);
+      const changes = stepValues(STEPS[step], values, actor);
+      for (const p of rows) update('payment', payments, p.id, changes, actor);
+      return { count: rows.length };
+    },
+    async updatePayment(id, p, actor) {
+      const row = payments.find((x) => x.id === id && canSee(actor, x));
+      if (row && row.status !== 'collected') throw new HttpError(409, SENT);
+      return update('payment', payments, id, p, actor);
+    },
+    async receivePayment(id, { amount, values }, actor) {
+      const row = payments.find((x) => x.id === id && canSee(actor, x));
+      if (row && (row.status !== STEPS.receive.from || row.amount !== amount)) throw new HttpError(409, MOVED);
+      return update('payment', payments, id, stepValues(STEPS.receive, values, actor), actor);
+    },
+    async cancelStep(id, status, actor) {
+      const row = payments.find((x) => x.id === id && canSee(actor, x));
+      if (row && row.status !== status) throw new HttpError(409, MOVED);
+      return update('payment', payments, id, undoValues(status), actor);
+    },
     async deletePayment(id, actor) {
       const row = payments.find((x) => x.id === id && canSee(actor, x));
       if (!row) return false;
+      if (row.status !== 'collected') throw new HttpError(409, SENT);
       logDelete('payment', [row], actor);
       payments = payments.filter((x) => x !== row);
       return true;
@@ -109,15 +285,49 @@ export function createMemoryStore() {
       return expenses
         .filter((e) => e.spent_on >= from && e.spent_on < to && canSee(actor, e))
         .sort((a, b) => b.spent_on.localeCompare(a.spent_on) || b.id - a.id)
-        .map(withProperty);
+        .map(fullExpense);
     },
-    createExpense: async (e, actor) => create('expense', expenses, nextExpenseId++, e, actor),
-    updateExpense: async (id, e, actor) => update('expense', expenses, id, e, actor),
+    async createExpense({ memo, ...e }, actor) {
+      const id = nextExpenseId++;
+      saveMemo(id, memo);
+      return create('expense', expenses, id, { status: null, petty_cash: null, ...e }, actor);
+    },
+    async updateExpense(id, { memo, ...e }, actor) {
+      const row = expenses.find((x) => x.id === id && canSee(actor, x));
+      if (row) checkModify(row, actor);
+      return update('expense', expenses, id, e, actor, () => saveMemo(id, memo), memo ? ['memo_file'] : []);
+    },
+    async decideExpense(id, { amount, values, noPettyCash }, actor) {
+      const row = expenses.find((x) => x.id === id && canSee(actor, x));
+      if (row) checkDecision(row, amount, noPettyCash);
+      return update('expense', expenses, id, values, actor);
+    },
+    async confirmExpenses(items, actor) {
+      for (const { id, amount } of items) {
+        const row = expenses.find((x) => x.id === id && canSee(actor, x));
+        if (!row) throw new HttpError(404, 'Expense not found');
+        checkPending(row, amount);
+      }
+      for (const { id } of [...items].sort((a, b) => a.id - b.id)) update('expense', expenses, id, { status: 'confirmed' }, actor);
+    },
+    listPettyCash: async () => [...pettyCash].map(([period, amount]) => ({ period, amount })).sort((a, b) => a.period.localeCompare(b.period)),
+    setPettyCash: async (period, amount) => void pettyCash.set(period, amount),
+    listCategories: async () => categories.map(copy).sort((a, b) => a.name.localeCompare(b.name)),
+    async createCategory({ name, petty_cash }) {
+      if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, CATEGORY_EXISTS);
+      categories.push({ name, petty_cash });
+    },
+    async getMemo(id, actor) {
+      const row = expenses.find((x) => x.id === id && canSee(actor, x));
+      const file = memos.find((m) => m.expense_id === id);
+      return row && file ? { expense: fullExpense(row), file_name: file.file_name, data: file.data } : null;
+    },
     async deleteExpense(id, actor) {
       const row = expenses.find((x) => x.id === id && canSee(actor, x));
       if (!row) return false;
       logDelete('expense', [row], actor);
       expenses = expenses.filter((x) => x !== row);
+      memos = memos.filter((m) => m.expense_id !== id);
       return true;
     },
     async rentCollected({ periodFrom, periodTo }, actor) {
@@ -140,22 +350,22 @@ export function createMemoryStore() {
       };
       const typeOf = new Map(properties.map((p) => [p.id, p.type]));
       return {
-        income: sum(mine(payments), (x) => typeOf.has(x.property_id) && `${x.period}|${typeOf.get(x.property_id)}`)
+        income: sum(mine(payments).filter((x) => x.status === 'received'), (x) => typeOf.has(x.property_id) && `${x.period}|${typeOf.get(x.property_id)}`)
           .map(([period, type, total]) => ({ period, type, total })),
-        expenses: sum(mine(expenses), (x) => `${x.spent_on.slice(0, 7)}|${x.category}`)
+        expenses: sum(mine(expenses).filter(isSpent), (x) => `${x.spent_on.slice(0, 7)}|${x.petty_cash ? 'petty_cash' : x.category}`)
           .map(([period, category, total]) => ({ period, category, total })),
       };
     },
 
     addActivity: async (entries) => addActivity(entries),
-    // The log of one property also lists the rent paid for it
+    // The log of one property also lists its tenants and the rent paid for it
     async listActivity({ before, limit, record_type, record_id, ...filters }) {
       const wanted = Object.entries(filters).filter(([, v]) => v);
       const isRecord = (a) => (!record_type || a.record_type === record_type) && (!record_id || a.record_id === record_id);
-      const isRent = (a) =>
-        record_type === 'property' && record_id && a.record_type === 'payment' && a.property_id === record_id && a.action !== 'read';
+      const isPart = (a) =>
+        record_type === 'property' && record_id && ['payment', 'tenant'].includes(a.record_type) && a.property_id === record_id && a.action !== 'read';
       return activity
-        .filter((a) => (!before || a.id < before) && (isRecord(a) || isRent(a)) && wanted.every(([k, v]) => a[k] === v))
+        .filter((a) => (!before || a.id < before) && (isRecord(a) || isPart(a)) && wanted.every(([k, v]) => a[k] === v))
         .reverse()
         .slice(0, limit);
     },

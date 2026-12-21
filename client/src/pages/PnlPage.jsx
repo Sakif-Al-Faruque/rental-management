@@ -65,8 +65,8 @@ export default function PnlPage({ month, setMonth }) {
   const previous = data.previous;
 
   const totals = (months) => ({
-    apartment: sumMonths(months, (m) => m.income.apartment),
-    shop: sumMonths(months, (m) => m.income.shop),
+    rent: sumMonths(months, (m) => m.income.rent),
+    pettyCash: sumMonths(months, (m) => m.income.petty_cash),
     income: sumMonths(months, (m) => m.income.total),
     expenses: sumMonths(months, (m) => m.expenses.total),
     profit: sumMonths(months, (m) => m.profit),
@@ -78,7 +78,9 @@ export default function PnlPage({ month, setMonth }) {
   const prevSamePeriod = totals(previous.slice(0, elapsed));
   const compareLabel = elapsed < 12 ? `${MONTHS[0]}–${MONTHS[Math.max(0, elapsed - 1)]} ${year - 1}` : String(year - 1);
 
-  const categories = EXPENSE_CATEGORIES.map(([c]) => c).filter((c) => current.some((m) => m.expenses[c]));
+  // What was paid from the petty cash, then the built-in categories, then the ones the admin added
+  const used = current.flatMap((m) => Object.keys(m.expenses)).filter((c) => !['total', 'petty_cash'].includes(c));
+  const categories = [...new Set(['petty_cash', ...EXPENSE_CATEGORIES.map(([c]) => c), ...used.sort((a, b) => a.localeCompare(b))])].filter((c) => current.some((m) => m.expenses[c]));
 
   const cell = (m, value, className = '') =>
     isFuture(m.period) ? (
@@ -99,7 +101,7 @@ export default function PnlPage({ month, setMonth }) {
       <header className="page-header">
         <div>
           <h1>Profit &amp; Loss</h1>
-          <p className="muted">Rent income minus expenses, month by month and year by year</p>
+          <p className="muted">Received rent minus expenses, month by month and year by year</p>
         </div>
       </header>
 
@@ -135,7 +137,7 @@ export default function PnlPage({ month, setMonth }) {
       <section className="panel">
         <div className="panel-title">
           <h3>Monthly P&amp;L · {year}</h3>
-          <span className="muted small">Income is rent collected for each month</span>
+          <span className="muted small">Income is the rent received for each month</span>
         </div>
         <div className="table-wrap" ref={monthsRef}>
           <table className="table compact pnl-table">
@@ -157,15 +159,17 @@ export default function PnlPage({ month, setMonth }) {
                 </td>
               </tr>
               <tr>
-                <td>Apartments</td>
-                {current.map((m) => cell(m, m.income.apartment))}
-                <td className="num total-col">{money(cur.apartment)}</td>
+                <td>Received rent</td>
+                {current.map((m) => cell(m, m.income.rent))}
+                <td className="num total-col">{money(cur.rent)}</td>
               </tr>
-              <tr>
-                <td>Shops</td>
-                {current.map((m) => cell(m, m.income.shop))}
-                <td className="num total-col">{money(cur.shop)}</td>
-              </tr>
+              {cur.pettyCash > 0 && (
+                <tr>
+                  <td>Remaining petty cash</td>
+                  {current.map((m) => cell(m, m.income.petty_cash))}
+                  <td className="num total-col">{money(cur.pettyCash)}</td>
+                </tr>
+              )}
               <tr className="subtotal">
                 <td>Total income</td>
                 {current.map((m) => cell(m, m.income.total))}
@@ -179,7 +183,7 @@ export default function PnlPage({ month, setMonth }) {
               </tr>
               {categories.map((c) => (
                 <tr key={c}>
-                  <td>{CATEGORY_LABEL[c]}</td>
+                  <td>{c === 'petty_cash' ? 'Used petty cash' : CATEGORY_LABEL[c] || c}</td>
                   {current.map((m) => cell(m, m.expenses[c] || 0))}
                   <td className="num total-col">{money(sumMonths(current, (m) => m.expenses[c] || 0))}</td>
                 </tr>

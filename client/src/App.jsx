@@ -9,13 +9,16 @@ import DashboardPage from './pages/DashboardPage.jsx';
 import StaffPage from './pages/StaffPage.jsx';
 import ActivityPage from './pages/ActivityPage.jsx';
 import RentPage from './pages/RentPage.jsx';
+import TenantsPage from './pages/TenantsPage.jsx';
 import ExpensesPage from './pages/ExpensesPage.jsx';
 import PnlPage from './pages/PnlPage.jsx';
 
+// A page with a parent is opened from that page instead of the top menu.
 // The first page a user may open is where they start: the dashboard for the admin, Rent for staff
 const PAGES = [
   { id: 'dashboard', label: 'Dashboard', icon: '🧭', adminOnly: true },
   { id: 'rent', label: 'Rent', icon: '💰' },
+  { id: 'tenants', label: 'Tenants', parent: 'rent' },
   { id: 'expenses', label: 'Expenses', icon: '🧾' },
   { id: 'pnl', label: 'Profit & Loss', icon: '📈' },
   { id: 'staff', label: 'Staff', icon: '👥', adminOnly: true },
@@ -28,6 +31,7 @@ const readHash = () => window.location.hash.replace('#', '');
 export default function App() {
   const [hash, setHash] = useState(readHash);
   const [month, setMonth] = useState(currentMonth()); // shared, so switching pages keeps the month
+  const [location, setLocation] = useState(''); // shared by Rent and Tenants; empty = every location
   const [db, setDb] = useState(null); // { connected, mode, error } from /api/health
   const [apiDown, setApiDown] = useState(false);
   const [auth, setAuth] = useState(null); // { user, adminExists } from /api/auth/status
@@ -39,12 +43,14 @@ export default function App() {
   // Pages this user may open. The server enforces the same rules.
   const pages = user ? PAGES.filter((p) => !p.adminOnly || user.role === 'admin') : [];
   const page = pages.some((p) => p.id === hash) ? hash : pages[0]?.id;
+  const menuPage = pages.find((p) => p.id === page)?.parent ?? page; // the menu item to highlight
   const showCover = Boolean(db?.connected && page === 'dashboard' && covered);
 
   useEffect(() => {
     const onHash = () => {
       setHash(readHash());
       if (readHash() !== 'rent') setFocusId(null);
+      if (!['rent', 'tenants'].includes(readHash())) setLocation('');
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -129,8 +135,8 @@ export default function App() {
             </a>
             {user && (
               <div className="nav-links">
-                {pages.map((p) => (
-                  <a key={p.id} href={`#${p.id}`} className={page === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}>
+                {pages.filter((p) => !p.parent).map((p) => (
+                  <a key={p.id} href={`#${p.id}`} className={menuPage === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}>
                     <span aria-hidden="true">{p.icon}</span> {p.label}
                   </a>
                 ))}
@@ -174,7 +180,9 @@ export default function App() {
           ) : page === 'log' ? (
             <ActivityPage />
           ) : page === 'rent' ? (
-            <RentPage user={user} focusId={focusId} month={month} setMonth={setMonth} />
+            <RentPage user={user} focusId={focusId} month={month} setMonth={setMonth} location={location} setLocation={setLocation} />
+          ) : page === 'tenants' ? (
+            <TenantsPage user={user} location={location} setLocation={setLocation} />
           ) : page === 'expenses' ? (
             <ExpensesPage user={user} month={month} setMonth={setMonth} />
           ) : (

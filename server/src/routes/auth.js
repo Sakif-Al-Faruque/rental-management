@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getStore } from '../store/index.js';
 import { HttpError, parseLogin, parseUser } from '../validate.js';
+import { loginEntry } from '../store/activity.js';
 import { checkLogin, currentUser, endSession, hashPassword, publicUser, startSession } from '../auth.js';
 
 const router = Router();
@@ -17,20 +18,31 @@ router.post('/register', handle(async (req, res) => {
   if (await getStore().hasAdmin()) throw new HttpError(403, 'An admin is already registered. Please log in.');
   const { password, ...values } = parseUser(req.body);
   const user = await getStore().createUser({ ...values, role: 'admin', password_hash: await hashPassword(password) });
+  await getStore().addActivity([loginEntry(user, 'login', req)]);
   await startSession(res, user);
   res.status(201).json(publicUser(user));
 }));
 
-// Same login for the admin and staff
+// Same login for the admin and staff. Logins, and wrong passwords for an account that exists, are logged.
 router.post('/login', handle(async (req, res) => {
   const { login, password } = parseLogin(req.body);
-  const user = await checkLogin(req.ip, login, password);
+  let user;
+  try {
+    user = await checkLogin(req.ip, login, password);
+  } catch (err) {
+    const account = err.status === 401 && (await getStore().findUserByLogin(login));
+    if (account) await getStore().addActivity([loginEntry(account, 'failed', req)]);
+    throw err;
+  }
+  await getStore().addActivity([loginEntry(user, 'login', req)]);
   await startSession(res, user);
   res.json(publicUser(user));
 }));
 
 router.post('/logout', handle(async (req, res) => {
+  const user = await currentUser(req);
   await endSession(req, res);
+  if (user) await getStore().addActivity([loginEntry(user, 'logout', req)]);
   res.status(204).end();
 }));
 

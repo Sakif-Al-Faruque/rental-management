@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import UserFields, { EMPTY_USER } from '../components/UserFields.jsx';
+import FilePicker from '../components/FilePicker.jsx';
 import PasswordModal from '../components/PasswordModal.jsx';
 import { Avatar } from '../components/UserMenu.jsx';
 
@@ -20,6 +21,7 @@ export default function StaffPage() {
   const [staff, setStaff] = useState(null);
   const [form, setForm] = useState(EMPTY_USER);
   const [photo, setPhoto] = useState('');
+  const [photoName, setPhotoName] = useState('');
   const [photoError, setPhotoError] = useState('');
   const [error, setError] = useState('');
   const [created, setCreated] = useState('');
@@ -45,6 +47,7 @@ export default function StaffPage() {
   async function pickPhoto(e) {
     const file = e.target.files[0];
     setPhoto('');
+    setPhotoName('');
     setPhotoError('');
     if (!file) return;
     try {
@@ -53,6 +56,7 @@ export default function StaffPage() {
         throw new Error(`This photo is ${(file.size / 1024).toFixed(1)} KB. It must be under 10 KB.`);
       }
       setPhoto(await readPhoto(file));
+      setPhotoName(file.name);
     } catch (err) {
       setPhotoError(err.message);
       e.target.value = '';
@@ -69,6 +73,7 @@ export default function StaffPage() {
       setCreated(user.username);
       setForm(EMPTY_USER);
       setPhoto('');
+      setPhotoName('');
       fileRef.current.value = '';
       load();
     } catch (err) {
@@ -104,13 +109,17 @@ export default function StaffPage() {
           <h3>Create staff account</h3>
           <form className="form" onSubmit={submit}>
             <UserFields form={form} setForm={setForm} />
-            <label>
-              Photo <span className="hint">(JPG, PNG or WebP, under 10 KB)</span>
-              <span className="photo-input">
-                {photo && <img className="avatar" src={photo} alt="Selected" />}
-                <input ref={fileRef} required type="file" accept={PHOTO_TYPES.join(',')} onChange={pickPhoto} />
-              </span>
-            </label>
+            <FilePicker
+              label="Photo"
+              types="JPG, PNG or WebP, under 10 KB"
+              chosen={photoName}
+              state={photoError ? 'error' : photo ? 'done' : ''}
+              preview={photo && <img className="avatar" src={photo} alt="" />}
+              inputRef={fileRef}
+              required
+              accept={PHOTO_TYPES.join(',')}
+              onChange={pickPhoto}
+            />
             {photoError && <p className="form-error" role="alert">{photoError}</p>}
             {error && <p className="form-error" role="alert">{error}</p>}
             {created && <p className="form-success" role="status">Account created. {created} can now log in.</p>}

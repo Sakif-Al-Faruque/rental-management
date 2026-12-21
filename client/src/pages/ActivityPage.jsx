@@ -18,7 +18,7 @@ export default function ActivityPage() {
         <div>
           <h1>Activity log</h1>
           <p className="muted">
-            Who added, viewed, edited or deleted each record. Repeat views by the same person within an hour are logged once.
+            Who logged in or out, and who added, viewed, edited or deleted each record. Repeat views by the same person within an hour are logged once.
           </p>
         </div>
       </header>

@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import Modal from './Modal.jsx';
+import PdfUpload from './PdfUpload.jsx';
+import PropertyOptions from './PropertyOptions.jsx';
 import { EXPENSE_CATEGORIES, today } from '../utils.js';
 
-export default function ExpenseForm({ expense, properties, defaultPropertyId, onSave, onClose }) {
+// Requests a new expense, or modifies one
+export default function ExpenseForm({ expense, properties, categories, defaultPropertyId, onSave, onClose }) {
   const [form, setForm] = useState(() => ({
     property_id: expense ? (expense.property_id ?? '') : (defaultPropertyId ?? ''),
     category: expense?.category ?? 'maintenance',
@@ -31,29 +34,14 @@ export default function ExpenseForm({ expense, properties, defaultPropertyId, on
     }
   }
 
-  const group = (type) => properties.filter((p) => p.type === type);
-
   return (
-    <Modal title={expense ? 'Edit expense' : 'Add expense'} onClose={onClose}>
+    <Modal title={expense ? 'Modify request' : 'Request expense'} onClose={onClose}>
       <form onSubmit={submit} className="form">
         <label>
           Property
           <select value={form.property_id} onChange={set('property_id')}>
             <option value="">General / whole building</option>
-            <optgroup label="Apartments">
-              {group('apartment').map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Shops">
-              {group('shop').map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </optgroup>
+            <PropertyOptions properties={properties} />
           </select>
         </label>
         <label>
@@ -64,10 +52,13 @@ export default function ExpenseForm({ expense, properties, defaultPropertyId, on
           <label>
             Category
             <select value={form.category} onChange={set('category')}>
-              {EXPENSE_CATEGORIES.map(([value, label]) => (
+              {EXPENSE_CATEGORIES.filter(([value]) => value !== 'withdrawal' || expense?.category === value).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
+              ))}
+              {categories.map(({ name }) => (
+                <option key={name}>{name}</option>
               ))}
             </select>
           </label>
@@ -86,13 +77,19 @@ export default function ExpenseForm({ expense, properties, defaultPropertyId, on
             <input value={form.vendor} onChange={set('vendor')} placeholder="Optional" />
           </label>
         </div>
+        <PdfUpload
+          label="Cash memo"
+          noun="cash memo"
+          hint={expense?.memo_file ? 'A cash memo is saved already. A new one takes its place.' : 'Saved as one PDF of at most 1 MB.'}
+          onChange={(memo) => setForm((f) => ({ ...f, memo }))}
+        />
         {error && <p className="form-error">{error}</p>}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving…' : 'Save expense'}
+            {saving ? 'Saving…' : expense ? 'Modify request' : 'Request expense'}
           </button>
         </div>
       </form>

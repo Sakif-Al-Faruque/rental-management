@@ -8,6 +8,7 @@ import authRouter from './routes/auth.js';
 import activityRouter from './routes/activity.js';
 import staffRouter from './routes/staff.js';
 import propertiesRouter from './routes/properties.js';
+import tenantsRouter from './routes/tenants.js';
 import paymentsRouter from './routes/payments.js';
 import expensesRouter from './routes/expenses.js';
 import reportsRouter from './routes/reports.js';
@@ -17,7 +18,11 @@ if (isProduction) app.set('trust proxy', 1); // Hostinger's web server passes on
 const { APP_USER = 'admin', APP_PASSWORD } = process.env;
 if (APP_PASSWORD) app.use(passwordGate(APP_USER, APP_PASSWORD));
 
-app.use(express.json());
+// Requests with a picture of a document are larger, so these routes read their own body, after the login check
+const smallBody = express.json();
+const largeBody = express.json({ limit: '7mb' });
+const hasPictures = /^\/api\/(properties|tenants|expenses)(\/|$)/i;
+app.use((req, res, next) => (hasPictures.test(req.path) ? next() : smallBody(req, res, next)));
 
 // Private data must not stay in the browser's cache after logging out
 app.use('/api', (req, res, next) => {
@@ -43,9 +48,10 @@ app.use('/api/auth', authRouter);
 app.use('/api', requireUser);
 app.use('/api/staff', requireAdmin, staffRouter); // admin only
 app.use('/api/activity', requireAdmin, activityRouter); // admin only
-app.use('/api/properties', propertiesRouter);
+app.use('/api/properties', largeBody, propertiesRouter);
+app.use('/api/tenants', largeBody, tenantsRouter);
 app.use('/api/payments', paymentsRouter);
-app.use('/api/expenses', expensesRouter);
+app.use('/api/expenses', largeBody, expensesRouter);
 app.use('/api/reports', reportsRouter);
 
 // Live, this server also delivers the built React app. In development Vite does that.

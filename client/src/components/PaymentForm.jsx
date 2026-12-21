@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import Modal from './Modal.jsx';
-import { money, today } from '../utils.js';
+import { money, monthsDue, PAYMENT_METHODS, payMonth, today } from '../utils.js';
 
 // payment: the payment to edit; leave it out to record a new one for the month
 export default function PaymentForm({ property, month, payment, onSave, onClose }) {
-  const remaining = Math.max(0, property.monthly_rent - property.paid_amount);
   const [form, setForm] = useState({
-    period: payment?.period ?? month,
-    amount: payment?.amount ?? (remaining || property.monthly_rent),
+    period: payment?.period ?? (property.due_amount ? payMonth(month) : month),
+    amount: payment?.amount ?? (property.due_amount || property.monthly_rent),
     paid_on: payment?.paid_on ?? today(),
     method: payment?.method ?? 'cash',
     note: payment?.note ?? '',
@@ -29,12 +28,17 @@ export default function PaymentForm({ property, month, payment, onSave, onClose 
   }
 
   return (
-    <Modal title={`${payment ? 'Edit' : 'Record'} payment · ${property.name}`} onClose={onClose}>
+    <Modal title={`${payment ? 'Edit' : 'Record'} collection · ${property.name}`} onClose={onClose}>
       <form onSubmit={submit} className="form">
         <p className="muted">
           {property.tenant_name || 'No tenant'} · Rent {money(property.monthly_rent)}
-          {!payment && <> · Paid this month {money(property.paid_amount)}</>}
+          {!payment && <> · Collected this month {money(property.paid_amount)}</>}
         </p>
+        {!payment && property.due_amount > 0 && (
+          <p>
+            Due rent <strong>{money(property.due_amount)}</strong> ({monthsDue(property.due_months)})
+          </p>
+        )}
         <div className="row">
           <label>
             For month
@@ -53,10 +57,11 @@ export default function PaymentForm({ property, month, payment, onSave, onClose 
           <label>
             Method
             <select value={form.method} onChange={set('method')}>
-              <option value="cash">Cash</option>
-              <option value="bank">Bank transfer</option>
-              <option value="mobile">Mobile payment</option>
-              <option value="cheque">Cheque</option>
+              {PAYMENT_METHODS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
         </div>
@@ -70,7 +75,7 @@ export default function PaymentForm({ property, month, payment, onSave, onClose 
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving…' : 'Save payment'}
+            {saving ? 'Saving…' : 'Save collection'}
           </button>
         </div>
       </form>

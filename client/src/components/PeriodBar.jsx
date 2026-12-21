@@ -1,7 +1,8 @@
 import { currentMonth, monthLabel, shiftMonth } from '../utils.js';
 
 // Month navigator. Pass yearMode/setYearMode to also offer a whole-year view.
-export default function PeriodBar({ value, onChange, yearMode = false, setYearMode }) {
+// Children are shown beside the month picker.
+export default function PeriodBar({ value, onChange, yearMode = false, setYearMode, children }) {
   const step = yearMode ? 12 : 1;
   const isCurrent = yearMode ? value.slice(0, 4) === currentMonth().slice(0, 4) : value === currentMonth();
 
@@ -25,6 +26,7 @@ export default function PeriodBar({ value, onChange, yearMode = false, setYearMo
         ›
       </button>
       {!yearMode && <input type="month" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} />}
+      {children}
       {!isCurrent && (
         <button className="link" onClick={() => onChange(currentMonth())}>
           Today

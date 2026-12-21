@@ -1,20 +1,42 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { CATEGORY_LABEL, money } from '../utils.js';
+import { CATEGORY_LABEL, LOCATION_LABEL, money } from '../utils.js';
 import Modal from './Modal.jsx';
 
-export const ACTIONS = { create: 'Added', read: 'Viewed', update: 'Edited', delete: 'Deleted' };
+export const ACTIONS = { create: 'Added', read: 'Viewed', update: 'Edited', delete: 'Deleted', login: 'Logged in', logout: 'Logged out', failed: 'Wrong password' };
+const TENANT_ACTIONS = { create: 'Tenant added', read: 'Viewed', update: 'Tenant edited', delete: 'Tenant deleted' };
 const PAYMENT_ACTIONS = { create: 'Rent paid', read: 'Viewed', update: 'Payment edited', delete: 'Payment deleted' };
-export const RECORD_TYPES = { property: 'Property', payment: 'Payment', expense: 'Expense' };
+const STATUS_ACTIONS = {
+  'collected,pending': 'Collection sent',
+  'pending,received': 'Collection received',
+  'pending,collected': 'Sending cancelled',
+  'received,pending': 'Receiving cancelled',
+};
+const EXPENSE_STATUS_ACTIONS = { confirmed: 'Expense confirmed', later: 'Put off until later' }; // by new status
+export const RECORD_TYPES = { property: 'Property', tenant: 'Tenant', payment: 'Payment', expense: 'Expense', account: 'Login' };
 
 const FIELDS = {
+  code: 'Property ID',
   name: 'Name',
   type: 'Type',
+  location: 'Location',
   address: 'Address',
   monthly_rent: 'Rent',
   due_day: 'Due day',
   tenant_name: 'Tenant',
   tenant_phone: 'Tenant phone',
+  nid: 'NID number',
+  passport: 'Passport number',
+  nid_file: 'NID picture',
+  passport_file: 'Passport picture',
+  deed_file: 'Rental deed',
+  phone: 'Phone',
+  family_members: 'Family members',
+  company_name: 'Company name',
+  company_type: 'Company type',
+  onboarded_on: 'Onboarded',
+  advance_rent: 'Advance rent',
+  left_on: 'Left',
   notes: 'Notes',
   property_name: 'Property',
   period: 'Month',
@@ -22,23 +44,43 @@ const FIELDS = {
   paid_on: 'Paid on',
   method: 'Method',
   note: 'Note',
+  status: 'Status',
+  sent_on: 'Sent on',
+  sent_method: 'Sending method',
+  sent_note: 'Note on sending',
+  received_on: 'Received on',
+  received_method: 'Receiving method',
+  received_note: 'Note on receiving',
   category: 'Category',
   spent_on: 'Date',
   description: 'Description',
   vendor: 'Vendor',
+  petty_cash: 'Petty cash',
+  memo_file: 'Cash memo',
+  ip: 'IP address',
+  device: 'Device',
 };
 
 function show(field, value) {
+  if (field === 'petty_cash') return value ? 'yes' : 'no';
   if (value === null || value === '') return 'empty';
-  if (field === 'amount' || field === 'monthly_rent') return money(value);
+  if (['amount', 'monthly_rent', 'advance_rent'].includes(field)) return money(value);
+  if (field === 'location') return LOCATION_LABEL[value] || value;
   return field === 'category' ? CATEGORY_LABEL[value] || value : String(value);
+}
+
+function actionLabel({ record_type, action, changes }) {
+  if (record_type === 'tenant') return action === 'update' && changes.left_on ? 'Tenant archived' : TENANT_ACTIONS[action];
+  if (record_type === 'payment' && action === 'update' && changes.status) return STATUS_ACTIONS[changes.status.join()];
+  if (record_type === 'expense' && action === 'update' && changes.status) return EXPENSE_STATUS_ACTIONS[changes.status[1]];
+  return (record_type === 'payment' ? PAYMENT_ACTIONS : ACTIONS)[action];
 }
 
 // Edits show old → new; additions and deletions show the values the row had
 function Changes({ entry }) {
   return Object.entries(entry.changes).map(([field, [before, after]]) => (
     <div key={field}>
-      <span className="muted">{FIELDS[field] || field}:</span>{' '}
+      <span className="muted">{entry.record_type === 'account' && field === 'address' ? 'IP address' : FIELDS[field] || field}:</span>{' '}
       {entry.action === 'update' ? `${show(field, before)} → ${show(field, after)}` : show(field, after ?? before)}
     </div>
   ));
@@ -101,13 +143,13 @@ export default function ActivityList({ filters, showRecord = false }) {
                   <div className="muted small">{e.role === 'admin' ? 'Admin' : 'Staff'}</div>
                 </td>
                 <td data-label="Action">
-                  <span className={`badge log-${e.action}`}>{(e.record_type === 'payment' ? PAYMENT_ACTIONS : ACTIONS)[e.action]}</span>
+                  <span className={`badge log-${e.action}`}>{actionLabel(e)}</span>
                 </td>
                 {showRecord && (
                   <td data-label="Record">
                     {e.label}
                     <div className="muted small">
-                      {RECORD_TYPES[e.record_type]} #{e.record_id}
+                      {e.record_type === 'account' ? `${e.role === 'admin' ? 'Admin' : 'Staff'} account` : `${RECORD_TYPES[e.record_type]} #${e.record_id}`}
                     </div>
                   </td>
                 )}
