@@ -797,6 +797,17 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
         throw err;
       }
     },
+    // Changes the user's own details. A new password logs them out everywhere.
+    updateAccount: (id, values) =>
+      sequelize.transaction(async (transaction) => {
+        const { username, email } = values;
+        const taken = await User.findOne({ where: { id: { [Op.ne]: id }, [Op.or]: [{ username }, { email }] }, transaction });
+        if (taken) throw new HttpError(409, `This ${taken.username === username ? 'username' : 'email'} is already in use`);
+        const user = await User.findByPk(id, { transaction });
+        await user.update(values, { transaction });
+        if (values.password_hash) await Session.destroy({ where: { user_id: id }, transaction });
+        return plain(user);
+      }),
     listStaff: async () => (await User.findAll({ where: { role: 'staff' }, order: ['username'] })).map(plain),
     deleteStaff: async (id) => (await User.destroy({ where: { id, role: 'staff' } })) > 0,
 

@@ -23,9 +23,10 @@ router.post('/check', handle(async (req, res) => {
   res.json({ exported_at: exportedAt, counts: countsOf(tables) });
 }));
 
-// Replaces all data with the file. Body: the file
+// Replaces all data with the file. Body: { password, file } (the admin's password and the exported file)
 router.post('/import', handle(async (req, res) => {
-  const data = readFile(req.body);
+  await checkPassword(req, 'imported');
+  const data = readFile(req.body.file);
   await getStore().importData(data, req.user);
   res.json({ counts: countsOf(data.tables) });
 }));

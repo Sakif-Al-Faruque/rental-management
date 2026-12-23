@@ -643,7 +643,7 @@ button.category-item:hover { border-color: var(--primary); }
 .user-menu { position: relative; }
 .user-menu .profile-button { display: flex; align-items: center; gap: 9px; border: none; padding: 3px 6px; min-width: 0; text-align: left; font: inherit; }
 .user-menu .caret { font-size: 11px; opacity: 0.7; }
-.profile-dropdown { position: absolute; top: calc(100% + 6px); left: 0; min-width: 170px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); padding: 5px; z-index: 50; }
+.profile-dropdown { position: absolute; top: calc(100% + 6px); right: 0; max-width: calc(100vw - 24px); min-width: 170px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); padding: 5px; z-index: 50; }
 .user-menu .profile-dropdown button { display: block; width: 100%; text-align: left; border: none; color: var(--text, #1c2333); background: none; padding: 10px 12px; min-height: 44px; font-size: 14px; border-radius: 7px; }
 .user-menu .profile-dropdown button:hover { background: #f1f3f5; }
 .settings { display: flex; flex-direction: column; gap: 18px; }
@@ -682,7 +682,7 @@ button.category-item:hover { border-color: var(--primary); }
 .dues-note .dues-title { font-weight: 600; color: #a35200; margin-bottom: 6px; }
 .dues-note ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .dues-note .dues-more { margin-top: 8px; padding: 2px 0; font-weight: 600; }
-.dues-modal { margin: 0; max-height: 65vh; overflow-y: auto; }
+.dues-modal { margin: 0; max-height: 65vh; max-height: 65dvh; overflow-y: auto; }
 /* Tables that scroll past a number of rows (the height is set by useRowScroll.js) */
 .row-scroll { overflow-y: auto; }
 .row-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
@@ -697,3 +697,31 @@ button.category-item:hover { border-color: var(--primary); }
 .grid-more { display: inline-block; margin-top: 10px; font-weight: 600; font-size: 14px; }
 .logo { flex: none; display: block; border-radius: 7px; }
 .footer-brand { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Settings: admin information */
+.admin-info { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.admin-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
+.admin-info-confirm { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.admin-info-confirm > label { flex: 1 1 260px; max-width: 360px; }
+.admin-info-confirm .form-actions { margin: 0; }
+@media (max-width: 640px) { .admin-info-grid { grid-template-columns: 1fr; } }
+
+/* ---- Phones (iPhone XS is 375px wide) ---- */
+@media (max-width: 640px) {
+  /* Cards skip "Collected by / Sent by / Received by" lines that have nothing in them */
+  .table.stack td.collector.none { display: none; }
+  /* Settings rows: the text on top, the button under it at full width */
+  .settings-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .settings-row .btn { width: 100%; text-align: center; justify-content: center; min-height: 44px; }
+  .settings-panel { padding: 16px 14px; }
+  .admin-info-confirm { flex-direction: column; align-items: stretch; }
+  .admin-info-confirm > label { max-width: none; flex: none; }
+  .admin-info-confirm .form-actions { display: flex; gap: 10px; }
+  .admin-info-confirm .form-actions .btn { flex: 1; min-height: 44px; white-space: nowrap; }
+  /* Windows use the whole width and leave room for the notch and the home bar */
+  .modal-backdrop { padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .modal { padding: 16px 14px; }
+  .modal .form-actions { flex-wrap: wrap; }
+  .modal .form-actions .btn { flex: 1 1 120px; min-height: 44px; }
+  .profile-dropdown { min-width: 190px; }
+}

@@ -188,7 +188,7 @@ export default function App() {
           ) : page === 'tenants' ? (
             <TenantsPage user={user} location={location} setLocation={setLocation} />
           ) : page === 'settings' ? (
-            <SettingsPage user={user} />
+            <SettingsPage user={user} onUser={(u) => setAuth((a) => ({ ...a, user: u }))} />
           ) : page === 'expenses' ? (
             <ExpensesPage user={user} month={month} setMonth={setMonth} location={location} setLocation={setLocation} />
           ) : (

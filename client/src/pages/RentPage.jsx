@@ -29,7 +29,7 @@ const TYPE_FILTERS = [
 // Who collected, sent or received a month's rent, with the time, the method and the note below the name
 function StepCell({ label, steps }) {
   return (
-    <td className="collector" data-label={label}>
+    <td className={`collector ${steps.length ? '' : 'none'}`} data-label={label}>
       {steps.map((s, i) => (
         <div key={i} className="step">
           <div className={s.by ? 'strong' : 'muted'}>{collectorName(s.by)}</div>

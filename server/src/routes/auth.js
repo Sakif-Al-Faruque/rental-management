@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { getStore } from '../store/index.js';
-import { HttpError, parseLogin, parseUser } from '../validate.js';
-import { loginEntry } from '../store/activity.js';
+import { HttpError, parseAccount, parseLogin, parseUser } from '../validate.js';
+import { loginEntry, otherEntry } from '../store/activity.js';
 import { checkLogin, currentUser, endSession, hashPassword, publicUser, startSession } from '../auth.js';
 
 const router = Router();
@@ -37,6 +37,28 @@ router.post('/login', handle(async (req, res) => {
   await getStore().addActivity([loginEntry(user, 'login', req)]);
   await startSession(res, user);
   res.json(publicUser(user));
+}));
+
+// The admin changes their own username, email, phone or password. The current password is checked first.
+router.put('/account', handle(async (req, res) => {
+  const user = await currentUser(req);
+  if (!user) throw new HttpError(401, 'Please log in');
+  if (user.role !== 'admin') throw new HttpError(403, 'Only the admin can do this');
+  const { password, current, ...values } = parseAccount(req.body);
+  try {
+    await checkLogin(req.ip, user.username, current);
+  } catch (err) {
+    if (err.status === 401) throw new HttpError(403, 'Wrong current password, so nothing was changed.');
+    throw err;
+  }
+  const changes = Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== user[k]).map(([k, v]) => [k, [user[k], v]]));
+  const updated = await getStore().updateAccount(user.id, { ...values, ...(password && { password_hash: await hashPassword(password) }) });
+  const entries = [];
+  if (Object.keys(changes).length) entries.push(otherEntry(updated, 'update', 'account', user.id, updated.username, changes));
+  if (password) entries.push(otherEntry(updated, 'password', 'account', user.id, updated.username));
+  if (entries.length) await getStore().addActivity(entries);
+  if (password) await startSession(res, updated); // a new password logs out every other device; this one stays in
+  res.json(publicUser(updated));
 }));
 
 router.post('/logout', handle(async (req, res) => {

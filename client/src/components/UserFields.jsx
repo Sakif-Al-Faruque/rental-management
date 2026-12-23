@@ -1,12 +1,13 @@
 import { useState } from 'react';
 
 // Password box with a show/hide button, so typing mistakes are easy to spot
-export function PasswordInput({ value, onChange, isNew = false }) {
+export function PasswordInput({ value, onChange, isNew = false, required = true, placeholder }) {
   const [visible, setVisible] = useState(false);
   return (
     <span className="password-input">
       <input
-        required
+        required={required}
+        placeholder={placeholder}
         type={visible ? 'text' : 'password'}
         value={value}
         onChange={onChange}

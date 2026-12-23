@@ -275,6 +275,15 @@ export function parseUser(body = {}) {
   return { username, email, phone: parsePhone(body.phone), password: parsePassword(body.password) };
 }
 
+/** The admin's own details. The new password is optional; the current one is always needed. */
+export function parseAccount(body = {}) {
+  const { username, email, phone } = parseUser({ ...body, password: 'x'.repeat(8) });
+  const current = typeof body.current_password === 'string' ? body.current_password : '';
+  if (!current) throw new HttpError(400, 'Enter your current password');
+  const password = body.new_password ? parsePassword(body.new_password) : null;
+  return { username, email, phone, password, current };
+}
+
 export function parseLogin(body = {}) {
   const login = text(body.login).toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';

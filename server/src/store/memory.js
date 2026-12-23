@@ -504,6 +504,14 @@ export function createMemoryStore() {
       users.push(row);
       return copy(row);
     },
+    async updateAccount(id, values) {
+      const taken = users.find((u) => u.id !== id && (u.username === values.username || u.email === values.email));
+      if (taken) throw new HttpError(409, `This ${taken.username === values.username ? 'username' : 'email'} is already in use`);
+      const user = users.find((u) => u.id === id);
+      Object.assign(user, values);
+      if (values.password_hash) sessions = sessions.filter((s) => s.user_id !== id);
+      return copy(user);
+    },
     listStaff: async () => users.filter((u) => u.role === 'staff').sort((a, b) => a.username.localeCompare(b.username)).map(copy),
     async deleteStaff(id) {
       const before = users.length;
