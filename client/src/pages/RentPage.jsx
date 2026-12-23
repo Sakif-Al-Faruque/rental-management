@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { collectorName, dateAndTime, LOCATION_LABEL, METHOD_LABEL, money, monthsDue, ordinal, payMonth, rentStatus, STATUS_LABEL } from '../utils.js';
+import { useRowScroll } from '../useRowScroll.js';
+import { collectorName, dateAndTime, LOCATION_LABEL, METHOD_LABEL, money, monthsDue, ordinal, payMonth, rentStatus, STATUS_LABEL, monthLabel } from '../utils.js';
 import PropertyForm from '../components/PropertyForm.jsx';
 import PaymentForm from '../components/PaymentForm.jsx';
 import BulkPaymentForm, { BULK_STEPS } from '../components/BulkPaymentForm.jsx';
-import Pagination from '../components/Pagination.jsx';
 import HistoryModal from '../components/HistoryModal.jsx';
 import PeriodBar from '../components/PeriodBar.jsx';
 import LocationToggle from '../components/LocationToggle.jsx';
+import Modal from '../components/Modal.jsx';
 import { LogModal } from '../components/ActivityList.jsx';
 
-const PAGE_SIZE = 50;
 const STATUS_FILTERS = [
   ['all', 'All statuses', () => true],
   ['collected', 'Collected', (p) => p.status === 'paid'],
@@ -43,6 +43,24 @@ function StepCell({ label, steps }) {
   );
 }
 
+// "a, b and c"
+const listText = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+
+// Which months each property still owes
+function DuesList({ rows }) {
+  return (
+    <ul>
+      {rows.map((p) => (
+        <li key={p.id}>
+          <strong>{p.name}</strong>
+          {p.code && <span className="muted"> ({p.code})</span>} has dues for{' '}
+          {listText(p.due_periods.map((d) => `${monthLabel(d.period)} (${money(d.amount)})`))} · {money(p.due_amount)} in total
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function RentPage({ user, focusId, month, setMonth, location, setLocation }) {
   const isAdmin = user.role === 'admin'; // staff see only their own rows and can't delete; the server enforces both
   const [properties, setProperties] = useState([]);
@@ -53,7 +71,6 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null); // property object, or {} for new
   const [paying, setPaying] = useState(null);
-  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(() => new Set()); // property ids
   const [bulkStep, setBulkStep] = useState(null); // the window for all selected rows: a key of BULK_STEPS
   const [history, setHistory] = useState(null);
@@ -86,9 +103,12 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
     [properties, month, location]
   );
   const unplaced = properties.filter((p) => !p.location).length;
+  const tableBox = useRowScroll(3); // the table has room for 3 rows; the rest scroll
+  const dues = rows.filter((p) => p.status !== 'vacant' && p.due_periods?.length);
+  const [allDues, setAllDues] = useState(false); // the window with every property that owes rent
 
   const summary = useMemo(() => {
-    const s = { total: rows.length, apartments: 0, shops: 0, occupied: 0, expected: 0, collected: 0, outstanding: 0, overdue: 0, tenants: 0, current: 0 };
+    const s = { total: rows.length, apartments: 0, shops: 0, occupied: 0, rent: 0, previous: 0, expected: 0, collected: 0, outstanding: 0, overdue: 0, tenants: 0, current: 0 };
     for (const p of rows) {
       p.type === 'apartment' ? s.apartments++ : s.shops++;
       s.collected += p.paid_amount;
@@ -96,7 +116,10 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
       if (p.tenant) s.current++;
       if (p.status === 'vacant') continue;
       s.occupied++;
-      s.expected += p.monthly_rent;
+      // Expected rent = rent of the occupied properties + what earlier months still owed
+      s.rent += p.monthly_rent;
+      s.previous += p.prev_due ?? 0;
+      s.expected += p.monthly_rent + (p.prev_due ?? 0);
       s.outstanding += p.due_amount;
       if (p.status === 'overdue') s.overdue++;
     }
@@ -111,9 +134,8 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
     return true;
   });
 
-  // Rows can be selected on every page. A selected row that the filters hide is left alone.
+  // A selected row that the filters hide is left alone.
   const chosen = visible.filter((p) => selected.has(p.id));
-  const allChosen = chosen.length === visible.length;
   // What can be done with them, each step with the rows it applies to. Only the admin receives.
   const steps = Object.keys(BULK_STEPS)
     .filter((step) => step !== 'receive' || isAdmin)
@@ -126,24 +148,20 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
     setSelected(next);
   };
 
-  const lastPage = Math.max(0, Math.ceil(visible.length / PAGE_SIZE) - 1);
-  const shownPage = Math.min(page, lastPage);
-  const pageRows = visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE);
-  const tableTop = useRef(null);
-  useEffect(() => setPage(0), [typeFilter, statusFilter, search, location]);
-  useEffect(() => setSelected(new Set()), [month]);
-  function turnPage(n) {
-    setPage(n);
-    tableTop.current.scrollIntoView({ block: 'start' });
+  // No pages: every row is in the table, which scrolls (see tableBox)
+  const allChosen = visible.length > 0 && chosen.length === visible.length;
+  function selectPage() {
+    setSelected(new Set(allChosen ? [] : visible.map((p) => p.id)));
   }
+  const tableTop = useRef(null);
+  useEffect(() => setSelected(new Set()), [month]);
 
-  // Opened from the dashboard: turn to that property's page, then show its row
+  // Opened from the dashboard: scroll to that property's row
   const focusRow = useRef(null);
   const scrollToFocus = useRef(false);
   useEffect(() => {
     const index = loading ? -1 : visible.findIndex((p) => p.id === focusId);
     if (index < 0) return;
-    setPage(Math.floor(index / PAGE_SIZE));
     scrollToFocus.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, focusId]);
@@ -153,6 +171,7 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
     focusRow.current.scrollIntoView({ block: 'center' });
   });
 
+  const outstanding = Math.round((summary.expected - summary.collected) * 100) / 100; // what is still to come this month
   const collectedPct = summary.expected ? Math.min(100, Math.round((summary.collected / summary.expected) * 100)) : 0;
 
   async function saveProperty(data) {
@@ -162,16 +181,27 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
     setEditing(null);
   }
 
+  // The summary of the new collection is downloaded as a PDF invoice
   async function savePayment(data) {
-    await api.createPayment(data);
+    const saved = await api.createPayment(data);
+    const property = paying;
     await load();
     setPaying(null);
+    try {
+      const { downloadCollectionInvoice } = await import('../invoice.js');
+      await downloadCollectionInvoice(saved, property, user.username);
+    } catch {
+      setError('The collection is saved, but its invoice could not be made. Download it from History → Edit.');
+    }
   }
 
   async function saveSelected(data) {
     const save = { collect: api.createPayments, send: api.sendPayments, receive: api.receivePayments }[bulkStep];
+    const step = bulkStep;
+    const before = properties; // the rows as they were, for the invoices
+    let result;
     try {
-      await save(data);
+      result = await save(data);
     } catch (e) {
       await load(); // the amounts on screen were out of date
       setError(e.message); // on the page too, as the window closes when nothing is left to do
@@ -180,6 +210,27 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
     await load();
     setSelected(new Set());
     setBulkStep(null);
+    if (step === 'collect' && result?.payments?.length) await bulkInvoices(result.payments, before);
+  }
+
+  // A collection invoice for every row collected at once, each downloaded as its own PDF
+  async function bulkInvoices(saved, rows) {
+    let failed = 0;
+    try {
+      const { downloadCollectionInvoice } = await import('../invoice.js');
+      for (const payment of saved) {
+        const property = rows.find((p) => p.id === payment.property_id) ?? { name: payment.property_name || 'Property' };
+        try {
+          await downloadCollectionInvoice(payment, property, user.username);
+        } catch {
+          failed++;
+        }
+        await new Promise((done) => setTimeout(done, 400)); // browsers skip downloads that start all at once
+      }
+    } catch {
+      failed = saved.length;
+    }
+    if (failed) setError(`The collections are saved, but ${failed} of their invoices could not be made. Download them from History → Edit.`);
   }
 
   async function removeProperty(p) {
@@ -207,7 +258,7 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
       {error && <div className="banner error">{error}</div>}
 
       <PeriodBar value={month} onChange={setMonth}>
-        <LocationToggle value={location} onChange={setLocation} />
+        {isAdmin && <LocationToggle value={location} onChange={setLocation} />}
       </PeriodBar>
       {location && unplaced > 0 && (
         <p className="muted small">
@@ -231,20 +282,10 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
           </span>
           <span className="card-sub">{summary.total - summary.occupied} vacant</span>
         </div>
-        <div className="card">
-          <span className="card-label">Collected</span>
-          <span className="card-value good">{money(summary.collected)}</span>
-          <div className="progress" title={`${collectedPct}% of expected`}>
-            <div style={{ width: `${collectedPct}%` }} />
-          </div>
-          <span className="card-sub">
-            {collectedPct}% of {money(summary.expected)} expected
-          </span>
-        </div>
         {isAdmin && (
           <div className="card">
             <span className="card-label">Received</span>
-            <span className={`card-value ${receivedLeft < 0 ? 'bad' : ''}`}>{money(receivedLeft)}</span>
+            <span className={`card-value ${receivedLeft < 0 ? 'bad' : 'good'}`}>{money(receivedLeft)}</span>
             <span className="card-sub">
               {pettyCash !== null ? `${money(received)} received − ${money(pettyCash)} petty cash` : `${money(received)} received, no petty cash set`}
               {location && ' · all locations'}
@@ -252,19 +293,71 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
           </div>
         )}
         <div className="card">
-          <span className="card-label">Outstanding</span>
-          <span className={`card-value ${summary.outstanding ? 'bad' : ''}`}>{money(summary.outstanding)}</span>
-          <span className="card-sub">{summary.overdue} overdue</span>
-        </div>
-        <a className="card card-link" href="#tenants" onClick={() => window.scrollTo(0, 0)}>
-          <span className="card-label">Tenants onboarded</span>
-          <span className="card-value">{summary.tenants}</span>
+          <span className="card-label">Collected</span>
+          <span className="card-value info">{money(summary.collected)}</span>
+          <div className="progress info" title={`${collectedPct}% of expected`}>
+            <div style={{ width: `${collectedPct}%` }} />
+          </div>
           <span className="card-sub">
-            {summary.current} current · {summary.tenants - summary.current} past
+            {collectedPct}% of {money(summary.expected)} expected
           </span>
-          <span className="card-more">See the list ›</span>
-        </a>
+        </div>
+        <div className="card">
+          <span className="card-label">Expected rent</span>
+          <span className="card-value">{money(summary.expected)}</span>
+          <span className="card-sub">
+            {money(summary.rent)} rent of {summary.occupied} occupied + {money(summary.previous)} due from earlier months
+          </span>
+        </div>
+        <div className="card">
+          <span className="card-label">Outstanding</span>
+          <span className={`card-value ${outstanding > 0 ? 'bad' : ''}`}>{money(Math.max(0, outstanding))}</span>
+          <span className="card-sub">
+            {outstanding < 0 ? `${money(-outstanding)} more collected than expected` : 'expected rent − collected'} · {summary.overdue} overdue
+          </span>
+        </div>
+        {/* The Tenants page is for the admin only */}
+        {isAdmin ? (
+          <a className="card card-link" href="#tenants" onClick={() => window.scrollTo(0, 0)}>
+            <span className="card-label">Tenants onboarded</span>
+            <span className="card-value">{summary.tenants}</span>
+            <span className="card-sub">
+              {summary.current} current · {summary.tenants - summary.current} past
+            </span>
+            <span className="card-more">See the list ›</span>
+          </a>
+        ) : (
+          <div className="card">
+            <span className="card-label">Tenants onboarded</span>
+            <span className="card-value">{summary.tenants}</span>
+            <span className="card-sub">
+              {summary.current} current · {summary.tenants - summary.current} past
+            </span>
+          </div>
+        )}
       </section>
+
+      {/* Which months each property still owes, up to the month shown */}
+      {dues.length > 0 && (
+        <section className="dues-note" role="status">
+          <div className="dues-title">
+            ⚠ {dues.length} {dues.length === 1 ? 'property has' : 'properties have'} unpaid rent
+          </div>
+          <DuesList rows={dues.slice(0, 5)} />
+          {dues.length > 5 && (
+            <button type="button" className="link dues-more" onClick={() => setAllDues(true)}>
+              Show more ({dues.length - 5} more) ›
+            </button>
+          )}
+        </section>
+      )}
+      {allDues && (
+        <Modal title={`Unpaid rent · ${dues.length} ${dues.length === 1 ? 'property' : 'properties'}`} onClose={() => setAllDues(false)} wide>
+          <div className="dues-note dues-modal">
+            <DuesList rows={dues} />
+          </div>
+        </Modal>
+      )}
 
       <section className="panel rent-panel" ref={tableTop}>
         <div className="toolbar">
@@ -300,7 +393,7 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
                 ref={(box) => {
                   if (box) box.indeterminate = chosen.length > 0 && !allChosen;
                 }}
-                onChange={() => setSelected(new Set(allChosen ? [] : visible.map((p) => p.id)))}
+                onChange={selectPage}
               />
               Select all
             </label>
@@ -321,12 +414,8 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
 
         {loading ? (
           <p className="empty">Loading…</p>
-        ) : visible.length === 0 ? (
-          <p className="empty">
-            {properties.length === 0 ? isAdmin ? 'No properties yet. Add your first apartment or shop.' : 'No properties yet. You see only the properties you add yourself.' : 'No properties match the filters.'}
-          </p>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap row-scroll" ref={tableBox}>
             <table className="table stack rent-table">
               <thead>
                 <tr>
@@ -343,7 +432,12 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
                 </tr>
               </thead>
               <tbody>
-                {pageRows.map((p) => (
+                {visible.length === 0 && (
+                  <tr className="empty-row">
+                    <td colSpan={99}>{properties.length === 0 ? isAdmin ? 'No properties yet. Add your first apartment or shop.' : 'No properties yet. You see only the properties you add yourself.' : 'No properties match the filters.'}</td>
+                  </tr>
+                )}
+                {visible.map((p) => (
                   <tr key={p.id} ref={p.id === focusId ? focusRow : null} className={p.id === focusId ? 'selected' : ''}>
                     <td>
                       <div className="prop">
@@ -424,13 +518,30 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
                   </tr>
                 ))}
               </tbody>
+              {/* Totals of the rows shown, so they follow the filters */}
+              <tfoot>
+                <tr className="rent-total-row">
+                  <td colSpan={2}>
+                    Total · {visible.length} {visible.length === 1 ? 'property' : 'properties'}
+                  </td>
+                  <td className="num" data-label="Rent">
+                    {money(visible.reduce((s, p) => s + p.monthly_rent, 0))}
+                  </td>
+                  <td className="num neg" data-label="Due rent">
+                    {money(visible.reduce((s, p) => s + p.due_amount, 0))}
+                  </td>
+                  <td className="num" data-label="Collected">
+                    {money(visible.reduce((s, p) => s + p.paid_amount, 0))}
+                  </td>
+                  <td colSpan={5} className="hide-stack" />
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}
-        <Pagination page={shownPage} pageSize={PAGE_SIZE} total={visible.length} onChange={turnPage} />
       </section>
 
-      {editing && <PropertyForm property={editing.id ? editing : null} onSave={saveProperty} onClose={() => setEditing(null)} onTenantChanged={load} />}
+      {editing && <PropertyForm property={editing.id ? editing : null} staffLocation={isAdmin ? null : user.location || null} onSave={saveProperty} onClose={() => setEditing(null)} onTenantChanged={load} />}
       {paying && <PaymentForm property={paying} month={month} onSave={savePayment} onClose={() => setPaying(null)} />}
       {bulk && (
         <BulkPaymentForm
@@ -441,7 +552,7 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
           onClose={() => setBulkStep(null)}
         />
       )}
-      {history && <HistoryModal isAdmin={isAdmin} property={history} onClose={() => setHistory(null)} onChanged={load} />}
+      {history && <HistoryModal isAdmin={isAdmin} username={user.username} property={history} onClose={() => setHistory(null)} onChanged={load} />}
       {logOf && <LogModal type="property" id={logOf.id} name={logOf.name} onClose={() => setLogOf(null)} />}
     </>
   );

@@ -15,8 +15,14 @@ const EMPTY = {
   notes: '',
 };
 
-export default function PropertyForm({ property, onSave, onClose, onTenantChanged }) {
-  const [form, setForm] = useState(() => (property ? Object.fromEntries(Object.keys(EMPTY).map((k) => [k, property[k] ?? ''])) : EMPTY));
+// staffLocation: a staff member's own location, the only one they can add properties in
+export default function PropertyForm({ property, onSave, onClose, onTenantChanged, staffLocation = null }) {
+  // A property that already has a location keeps it; otherwise staff get their own
+  const fixedLocation = staffLocation ? property?.location || staffLocation : null;
+  const [form, setForm] = useState(() => ({
+    ...(property ? Object.fromEntries(Object.keys(EMPTY).map((k) => [k, property[k] ?? ''])) : EMPTY),
+    ...(fixedLocation ? { location: fixedLocation } : {}),
+  }));
   const [current, setCurrent] = useState(property?.tenant ?? null); // the saved tenant, if there is one
   const [occupied, setOccupied] = useState(Boolean(current));
   const [tenant, setTenant] = useState(() => (current ? tenantValues(current) : newTenant()));
@@ -86,7 +92,7 @@ export default function PropertyForm({ property, onSave, onClose, onTenantChange
           </label>
           <label>
             Location
-            <select required value={form.location} onChange={set('location')}>
+            <select required value={form.location} onChange={set('location')} disabled={Boolean(fixedLocation)} title={fixedLocation ? 'Staff add properties only in their own location' : undefined}>
               <option value="" disabled>
                 Choose a location
               </option>
@@ -96,6 +102,7 @@ export default function PropertyForm({ property, onSave, onClose, onTenantChange
                 </option>
               ))}
             </select>
+            {fixedLocation && <span className="hint small">Staff add properties only in their own location</span>}
           </label>
           <label>
             Address

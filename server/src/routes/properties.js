@@ -23,12 +23,23 @@ router.get('/', handle(async (req, res) => {
   res.json(rows);
 }));
 
+// Staff add properties only in their own location. A property they added before it was set keeps the one it has.
+// Staff from before staff had a location may use any.
+function checkLocation(user, location, before = null) {
+  if (user.role === 'admin' || !user.location || location === user.location || location === before) return;
+  throw new HttpError(403, `You can add properties only in your own location, ${user.location === 'dhaka' ? 'Dhaka' : 'Ishwardi'}.`);
+}
+
 router.post('/', handle(async (req, res) => {
-  res.status(201).json(await getStore().createProperty(parseProperty(req.body), req.user));
+  const property = parseProperty(req.body);
+  checkLocation(req.user, property.location);
+  res.status(201).json(await getStore().createProperty(property, req.user));
 }));
 
 router.put('/:id', handle(async (req, res) => {
-  const row = await getStore().updateProperty(parseId(req.params.id), parseProperty(req.body), req.user);
+  const id = parseId(req.params.id), property = parseProperty(req.body);
+  if (req.user.role !== 'admin') checkLocation(req.user, property.location, (await getStore().getProperty(id, req.user))?.location ?? null);
+  const row = await getStore().updateProperty(id, property, req.user);
   if (!row) throw new HttpError(404, 'Property not found');
   res.json(row);
 }));

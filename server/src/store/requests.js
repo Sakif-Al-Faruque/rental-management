@@ -28,5 +28,7 @@ export const CATEGORY_EXISTS = 'This category already exists';
 
 /** What the admin confirmed must stay as it is, unless the admin changes it. */
 export function checkModify(expense, actor) {
+  // Its invoice was given out with this amount and date
+  if (expense.category === 'withdrawal') throw new HttpError(409, "A withdrawal can't be modified. Delete it and withdraw again if it is wrong.");
   if (isSpent(expense) && actor.role !== 'admin') throw new HttpError(409, 'This expense is confirmed, so only the admin can modify it.');
 }

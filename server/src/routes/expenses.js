@@ -1,11 +1,12 @@
 import { Router } from 'express';
+import { otherEntry } from '../store/activity.js';
 import { getStore } from '../store/index.js';
 import { EXPENSE_CATEGORIES, HttpError, parseCategory, parseConfirmations, parseDecision, parseExpense, parseId, parsePeriod, parsePettyCash } from '../validate.js';
 import { requireAdmin } from '../auth.js';
 import { logReads } from '../reads.js';
 import { isSpent } from '../store/requests.js';
 import { currentPeriod } from '../store/dues.js';
-import { pettyCashOf } from '../store/pettyCash.js';
+import { paidFromPettyCash, pettyCashIn, pettyCashOf, usedOf } from '../store/pettyCash.js';
 
 const router = Router();
 const handle = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -14,7 +15,9 @@ const handle = (fn) => (req, res, next) => fn(req, res).catch(next);
 const noPettyCash = async () => (await getStore().listCategories()).filter((c) => !c.petty_cash).map((c) => c.name);
 
 async function checkExpense(expense, user) {
-  if (!EXPENSE_CATEGORIES.includes(expense.category) && !(await getStore().listCategories()).some((c) => c.name === expense.category)) {
+  const added = await getStore().listCategories();
+  const builtIn = EXPENSE_CATEGORIES.includes(expense.category) && !added.some((c) => c.replaces === expense.category);
+  if (!builtIn && !added.some((c) => c.name === expense.category)) {
     throw new HttpError(400, 'Invalid category');
   }
   if (expense.category === 'withdrawal' && user.role !== 'admin') throw new HttpError(403, 'Only the admin can withdraw money');
@@ -53,11 +56,13 @@ router.get('/summary', handle(async (req, res) => {
       id: p.id,
       name: p.name,
       type: p.type,
+      location: p.location ?? null,
       rent_collected: rentBy.get(p.id) || 0,
       expenses: expenseBy.get(p.id) || 0,
     })),
     general_expenses: general,
     petty_cash: pettyCashOf(pettyCash, range, currentPeriod()),
+    petty_cash_used: req.user.role === 'admin' ? usedOf(pettyCash, range, expenses) : null,
   });
 }));
 
@@ -68,16 +73,42 @@ router.post('/', handle(async (req, res) => {
   res.status(201).json(await getStore().createExpense({ ...expense, status: expense.category === 'withdrawal' ? null : 'pending' }, req.user));
 }));
 
-// The petty cash of a month or year: { petty_cash }, null when it was never set
+// The petty cash of a month or year: { petty_cash, used, left }; petty_cash and left are null when it was never set
 router.get('/petty-cash', requireAdmin, handle(async (req, res) => {
-  res.json({ petty_cash: pettyCashOf(await getStore().listPettyCash(), parsePeriod(req.query.period), currentPeriod()) });
+  const range = parsePeriod(req.query.period);
+  const [rows, expenses] = await Promise.all([getStore().listPettyCash(), getStore().listExpenses(range, req.user)]);
+  const pettyCash = pettyCashOf(rows, range, currentPeriod()), used = usedOf(rows, range, expenses);
+  res.json({ petty_cash: pettyCash, used, left: pettyCash === null ? null : Math.round((pettyCash - used) * 100) / 100 });
 }));
 
 // Sets the petty cash of a month and the ones after it, until the next month it was set for. Body: { period: 'YYYY-MM', amount }
+// Never less than what the Cash button already paid from it, so what is left never goes below zero.
 router.put('/petty-cash', requireAdmin, handle(async (req, res) => {
   const { period, amount } = parsePettyCash(req.body);
+  const used = paidFromPettyCash(await getStore().listExpenses(parsePeriod(period), req.user)); // counted from zero again
+  if (amount < used) throw new HttpError(409, `The petty cash can't be less than the ৳${used.toLocaleString('en-US')} already paid from it.`);
+  const before = pettyCashIn(await getStore().listPettyCash(), period);
   await getStore().setPettyCash(period, amount, req.user);
+  await getStore().addActivity([otherEntry(req.user, 'update', 'petty_cash', Number(period.replace('-', '')), `Petty cash ${period}`, { amount: [before, amount] })]);
   res.json({ period, amount });
+}));
+
+// Adds to what is left of the petty cash of a month; what was used counts from zero again. Body: { period: 'YYYY-MM', amount } (more than 0)
+// Only that month gets more: the months after it keep the amount they had. The first amount ever added
+// becomes the petty cash of every month from then on.
+router.post('/petty-cash/add', requireAdmin, handle(async (req, res) => {
+  const { period, amount } = parsePettyCash(req.body);
+  if (!(amount > 0)) throw new HttpError(400, 'Amount must be more than 0');
+  const store = getStore(), rows = await store.listPettyCash(), range = parsePeriod(period);
+  const paid = paidFromPettyCash(await store.listExpenses(range, req.user)), now = Math.max(0, (pettyCashIn(rows, period) ?? 0) - usedOf(rows, range, await store.listExpenses(range, req.user)));
+  const [y, m] = period.split('-').map(Number), next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  const nextAmount = pettyCashIn(rows, next);
+  if (nextAmount !== null && !rows.some((r) => r.period === next)) await store.setPettyCash(next, nextAmount, req.user);
+  const total = Math.round((now + amount) * 100) / 100;
+  if (total >= 1e10) throw new HttpError(400, 'Amount is too large');
+  await store.setPettyCash(period, total, req.user, paid);
+  await store.addActivity([otherEntry(req.user, 'update', 'petty_cash', Number(period.replace('-', '')), `Petty cash ${period}`, { added: [null, amount], amount: [now, total] })]);
+  res.json({ period, amount: total });
 }));
 
 // The categories the admin added to the built-in ones: [{ name, petty_cash }]
@@ -87,7 +118,22 @@ router.get('/categories', handle(async (req, res) => {
 router.post('/categories', requireAdmin, handle(async (req, res) => {
   const category = parseCategory(req.body);
   await getStore().createCategory(category, req.user);
+  await getStore().addActivity([otherEntry(req.user, 'create', 'category', 0, category.name, { name: [null, category.name], petty_cash: [null, category.petty_cash] })]);
   res.status(201).json(category);
+}));
+
+// Changes a category; its expenses move to the new name. Body: { name, petty_cash }
+// A built-in one (by its key) becomes an added one in its place. Withdrawals stay as they are: the P&L and invoices need them.
+router.put('/categories/:name', requireAdmin, handle(async (req, res) => {
+  const oldName = String(req.params.name);
+  const builtIn = EXPENSE_CATEGORIES.includes(oldName) ? oldName : undefined;
+  if (builtIn === 'withdrawal') throw new HttpError(400, "Withdrawal can't be edited");
+  const category = parseCategory(req.body, builtIn);
+  const old = (await getStore().listCategories()).find((c) => c.name === oldName);
+  const found = await getStore().updateCategory(oldName, category, req.user, builtIn);
+  if (!found) throw new HttpError(404, 'Category not found');
+  await getStore().addActivity([otherEntry(req.user, 'update', 'category', 0, category.name, { name: [oldName, category.name], petty_cash: [old ? old.petty_cash : true, category.petty_cash] })]);
+  res.json(category);
 }));
 
 // Confirms several pending requests: all of them, or none if one was changed in the meantime

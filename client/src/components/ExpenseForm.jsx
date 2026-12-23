@@ -2,7 +2,7 @@ import { useState } from 'react';
 import Modal from './Modal.jsx';
 import PdfUpload from './PdfUpload.jsx';
 import PropertyOptions from './PropertyOptions.jsx';
-import { EXPENSE_CATEGORIES, today } from '../utils.js';
+import { EXPENSE_CATEGORIES, builtInCategories, today } from '../utils.js';
 
 // Requests a new expense, or modifies one
 export default function ExpenseForm({ expense, properties, categories, defaultPropertyId, onSave, onClose }) {
@@ -52,7 +52,7 @@ export default function ExpenseForm({ expense, properties, categories, defaultPr
           <label>
             Category
             <select value={form.category} onChange={set('category')}>
-              {EXPENSE_CATEGORIES.filter(([value]) => value !== 'withdrawal' || expense?.category === value).map(([value, label]) => (
+              {builtInCategories(categories).filter(([value]) => value !== 'withdrawal' || expense?.category === value).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>

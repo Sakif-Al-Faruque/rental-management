@@ -42,7 +42,9 @@ function PropertyCard({ property: p, onOpen }) {
   );
 }
 
-function PropertyGrid({ title, properties, empty, onOpen }) {
+// Shows the first `limit` properties; the count in the title is of all of them
+function PropertyGrid({ title, properties, empty, onOpen, limit = Infinity }) {
+  const shown = properties.slice(0, limit);
   return (
     <section className="dash-section">
       <h2>
@@ -50,39 +52,61 @@ function PropertyGrid({ title, properties, empty, onOpen }) {
       </h2>
       {properties.length ? (
         <ul className="property-grid">
-          {properties.map((p) => (
+          {shown.map((p) => (
             <PropertyCard key={p.id} property={p} onOpen={onOpen} />
           ))}
         </ul>
       ) : (
         <p className="panel empty">{empty}</p>
       )}
+      {properties.length > shown.length && (
+        <a className="grid-more" href="#rent">
+          {properties.length - shown.length} more on the Rent page ›
+        </a>
+      )}
     </section>
   );
 }
-
 // Same figures as the cards on the Rent page: empty properties are not expected to pay, and unpaid rent of
 // earlier months is still to be collected
 function RentTotal({ monthName, properties }) {
   const rented = properties.filter((p) => p.status !== 'vacant');
   const collected = properties.reduce((s, p) => s + p.paid_amount, 0);
-  const expected = rented.reduce((s, p) => s + p.monthly_rent, 0);
+  const received = properties.reduce((s, p) => s + p.received_amount, 0);
+  const expected = rented.reduce((s, p) => s + p.monthly_rent + (p.prev_due ?? 0), 0); // + what earlier months still owed
   const left = rented.reduce((s, p) => s + p.due_amount, 0);
   const pct = expected ? Math.min(100, Math.round((collected / expected) * 100)) : 0;
+  const receivedPct = expected ? Math.min(100, Math.round((received / expected) * 100)) : 0;
   return (
     <section className="dash-section">
       <h2>Rent collected in {monthName}</h2>
-      <div className="card rent-total">
-        <span className="card-value">
-          <span className="good">{money(collected)}</span>
-          <small> / {money(expected)}</small>
-        </span>
-        <div className="progress">
-          <div style={{ width: `${pct}%` }} />
+      <div className="rent-totals">
+        <div className="card rent-total">
+          <span className="card-label">Collected</span>
+          <span className="card-value">
+            <span className="info">{money(collected)}</span>
+            <small> / {money(expected)}</small>
+          </span>
+          <div className="progress info">
+            <div style={{ width: `${pct}%` }} />
+          </div>
+          <span className="card-sub">
+            {expected ? `${pct}% collected · ${money(left)} left to collect` : 'No rented properties yet'}
+          </span>
         </div>
-        <span className="card-sub">
-          {expected ? `${pct}% collected · ${money(left)} left to collect` : 'No rented properties yet'}
-        </span>
+        <div className="card rent-total">
+          <span className="card-label">Received</span>
+          <span className="card-value">
+            <span className="good">{money(received)}</span>
+            <small> / {money(expected)}</small>
+          </span>
+          <div className="progress">
+            <div style={{ width: `${receivedPct}%` }} />
+          </div>
+          <span className="card-sub">
+            {expected ? `${receivedPct}% received · ${money(Math.max(0, collected - received))} collected but not received yet` : 'No rented properties yet'}
+          </span>
+        </div>
       </div>
     </section>
   );
@@ -212,8 +236,9 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
 
   const { month, properties, expenses, pnl } = data;
   const monthName = monthLabel(month);
-  const vacant = properties.filter((p) => p.status === 'vacant');
-  const unpaid = properties.filter((p) => p.status in URGENCY).sort((a, b) => URGENCY[a.status] - URGENCY[b.status]);
+  // The dashboard shows the 4 vacant properties with the highest rent, and the 4 with the most unpaid rent
+  const vacant = properties.filter((p) => p.status === 'vacant').sort((a, b) => b.monthly_rent - a.monthly_rent);
+  const unpaid = properties.filter((p) => p.status in URGENCY).sort((a, b) => b.due_amount - a.due_amount || URGENCY[a.status] - URGENCY[b.status]);
   const top = expenses.filter((e) => !isWaiting(e)).sort((a, b) => b.amount - a.amount).slice(0, TOP_EXPENSES);
   const thisMonth = pnl.current.find((m) => m.period === month);
   const lastPeriod = shiftMonth(month, -1);
@@ -253,12 +278,14 @@ export default function DashboardPage({ user, covered, onCover, onOpenRent }) {
       <PropertyGrid
         title="Not rented yet"
         properties={vacant}
+        limit={4}
         empty={properties.length ? 'Every property is rented.' : 'No properties yet. Add them on the Rent page.'}
         onOpen={onOpenRent}
       />
       <PropertyGrid
         title={`Rent not fully paid for ${monthName}`}
         properties={unpaid}
+        limit={4}
         empty={properties.length > vacant.length ? `All rent for ${monthName} is paid.` : 'No rented properties.'}
         onOpen={onOpenRent}
       />

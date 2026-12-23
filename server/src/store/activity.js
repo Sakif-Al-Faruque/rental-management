@@ -52,6 +52,11 @@ export function deviceOf(agent = '') {
  * A log entry for logging in (action login), logging out (logout) or a wrong password for an account (failed).
  * It belongs to the account; changes keep the address and the device it came from.
  */
+/** A log entry of a category, the petty cash, a staff account or the data as a whole. changes: { field: [old, new] } */
+export function otherEntry(actor, action, record_type, record_id, label, changes = {}) {
+  return { user_id: actor.id, username: actor.username, role: actor.role, action, record_type, record_id, property_id: null, label: String(label).slice(0, 255), changes };
+}
+
 export function loginEntry(user, action, req) {
   return {
     user_id: user.id,

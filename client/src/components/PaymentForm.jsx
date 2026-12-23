@@ -3,7 +3,7 @@ import Modal from './Modal.jsx';
 import { money, monthsDue, PAYMENT_METHODS, payMonth, today } from '../utils.js';
 
 // payment: the payment to edit; leave it out to record a new one for the month
-export default function PaymentForm({ property, month, payment, onSave, onClose }) {
+export default function PaymentForm({ property, month, payment, username, onSave, onClose }) {
   const [form, setForm] = useState({
     period: payment?.period ?? (property.due_amount ? payMonth(month) : month),
     amount: payment?.amount ?? (property.due_amount || property.monthly_rent),
@@ -13,6 +13,21 @@ export default function PaymentForm({ property, month, payment, onSave, onClose 
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [making, setMaking] = useState(false);
+
+  // Editing: the summary invoice of this collection can be downloaded again
+  async function invoice() {
+    setMaking(true);
+    setError('');
+    try {
+      const { downloadCollectionInvoice } = await import('../invoice.js');
+      await downloadCollectionInvoice(payment, property, username);
+    } catch {
+      setError('The invoice could not be made. Please try again.');
+    } finally {
+      setMaking(false);
+    }
+  }
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   async function submit(e) {
@@ -70,6 +85,11 @@ export default function PaymentForm({ property, month, payment, onSave, onClose 
           <input value={form.note} onChange={set('note')} placeholder="Optional" />
         </label>
         {error && <p className="form-error">{error}</p>}
+        {payment && (
+          <button type="button" className="btn btn-invoice" onClick={invoice} disabled={making}>
+            {making ? 'Making invoice…' : '⬇ Download summary invoice (PDF)'}
+          </button>
+        )}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onClose}>
             Cancel

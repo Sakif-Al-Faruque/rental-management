@@ -155,14 +155,15 @@ export const EXPENSE_CATEGORIES = ['maintenance', 'repair', 'utilities', 'tax', 
 const CATEGORY_RE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}\u200c\u200d &/().,'+-]*$/u;
 
 /** A new expense category. petty_cash: whether its expenses can be paid from the petty cash. The name is also the value stored with its expenses. */
-export function parseCategory(body) {
+// builtIn: the built-in category being edited, whose own name may be kept
+export function parseCategory(body, builtIn) {
   const name = String(trimOrNull(body?.name) ?? '').normalize('NFC').replace(/\s+/g, ' ');
   if (!name) throw new HttpError(400, 'Enter a name for the category');
   if (name.length > 40) throw new HttpError(400, 'The name can have at most 40 characters');
   if (!CATEGORY_RE.test(name)) throw new HttpError(400, "Use only letters, numbers, spaces and & / ( ) . , ' + - in the name, and start with a letter or number");
   // "total" is a key of the P&L report, and names such as "constructor" exist in every JavaScript object
   if (name.toLowerCase() === 'total' || name in {}) throw new HttpError(400, 'Choose another name for the category');
-  if (EXPENSE_CATEGORIES.includes(name.toLowerCase())) throw new HttpError(409, 'This category already exists');
+  if (EXPENSE_CATEGORIES.includes(name.toLowerCase()) && name.toLowerCase() !== builtIn) throw new HttpError(409, 'This category already exists');
   if (typeof body.petty_cash !== 'boolean') throw new HttpError(400, 'Choose whether petty cash can be used');
   return { name, petty_cash: body.petty_cash };
 }
@@ -256,6 +257,12 @@ export function parsePassword(value) {
   const password = typeof value === 'string' ? value : '';
   if (password.length < 8 || password.length > 128) throw new HttpError(400, 'Password must be 8-128 characters');
   return password;
+}
+
+/** The location of a staff member: required */
+export function parseStaffLocation(value) {
+  if (!LOCATIONS.includes(value)) throw new HttpError(400, 'Select the location: Dhaka or Ishwardi');
+  return value;
 }
 
 export function parseUser(body = {}) {

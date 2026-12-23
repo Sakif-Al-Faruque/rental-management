@@ -1,4 +1,4 @@
-# Rental Manager
+# Rent Management
 
 Manage rent for your apartments and shops: track tenants, record payments and expenses, and see profit & loss by month and year.
 

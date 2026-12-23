@@ -4,6 +4,9 @@ import { HttpError, todayInBangladesh } from '../validate.js';
 import { collectionChanged, MOVED, paymentInfo, SENT, STEPS, stepValues, sumOf, undoValues, UNSENT } from './transfers.js';
 import { canSee, logEntry, tenantEntry, tenantInfo, dueChanged, NO_DEED, TENANT_CHANGED } from './activity.js';
 import { currentPeriod, duesOf, planCharges } from './dues.js';
+import { checkPettyCash, paidFromPettyCash } from './pettyCash.js';
+import { bigSample } from './bigSample.js';
+import { importEntry, makeFile, resetEntry, USER_COLUMNS, userMapper } from './backup.js';
 import { CATEGORY_EXISTS, checkDecision, checkModify, checkPending, isSpent } from './requests.js';
 import { FILE_KINDS, makeCode, memoFileName, tenantFileName } from './naming.js';
 import { sampleProperties, sampleTenants, samplePayments, sampleExpenses } from './sampleData.js';
@@ -24,7 +27,7 @@ export function createMemoryStore() {
   let expenses = [];
   let nextExpenseId = 1;
   const categories = []; // { name, petty_cash }
-  const pettyCash = new Map(); // YYYY-MM -> amount
+  const pettyCash = new Map(); // YYYY-MM -> { amount, used_before }
   let memos = []; // { expense_id, file_name, data }
   let users = [];
   let sessions = [];
@@ -37,16 +40,22 @@ export function createMemoryStore() {
     return properties.some((p) => p.code === code) ? newCode(values, added) : code;
   };
 
+  // The standard sample data, added to what is there
+  const addSample = () => {
+  const first = properties.length;
   for (const p of sampleProperties) properties.push({ id: nextPropertyId++, code: newCode(p), ...p, created_by: null, created_at: stamp() });
+  const at = (index) => properties[first + index];
   for (const { index, ...t } of sampleTenants()) {
-    tenants.push({ id: nextTenantId++, property_id: properties[index].id, passport: null, ...t, created_at: stamp() });
+    tenants.push({ id: nextTenantId++, property_id: at(index).id, passport: null, ...t, created_at: stamp() });
   }
   for (const { index, ...pay } of samplePayments()) {
-    payments.push({ id: nextPaymentId++, property_id: properties[index].id, ...pay, ...UNSENT, created_by: null, created_at: stamp() });
+    payments.push({ id: nextPaymentId++, property_id: at(index).id, ...pay, ...UNSENT, created_by: null, created_at: stamp() });
   }
   for (const { index, ...exp } of sampleExpenses()) {
-    expenses.push({ id: nextExpenseId++, property_id: index === null ? null : properties[index].id, ...exp, status: null, petty_cash: null, created_by: null, created_at: stamp() });
+    expenses.push({ id: nextExpenseId++, property_id: index === null ? null : at(index).id, ...exp, status: null, petty_cash: null, created_by: null, created_at: stamp() });
   }
+  };
+  addSample();
 
   // Adds the property's name, type and ID like the SQL join does
   // See sql.js
@@ -95,6 +104,12 @@ export function createMemoryStore() {
     addActivity(rows.map((x) => full(type, x)).map((x) => logEntry(actor, 'delete', type, x, x, {})));
 
   // See setTenant in sql.js
+  const pettyRows = () => [...pettyCash].map(([period, v]) => ({ period, ...v })).sort((a, b) => a.period.localeCompare(b.period));
+  // See checkCash in sql.js
+  const checkCash = (id, spentOn, amount) => {
+    const period = spentOn.slice(0, 7), rows = pettyRows();
+    checkPettyCash(rows, period, paidFromPettyCash(expenses.filter((x) => x.id !== id && x.spent_on.startsWith(period))), amount);
+  };
   const currentTenant = (property_id) => tenants.find((t) => t.property_id === property_id && !t.left_on);
   const saveFiles = (tenant, added) => {
     const { code } = properties.find((p) => p.id === tenant.property_id);
@@ -240,8 +255,8 @@ export function createMemoryStore() {
         chargeRent(property);
         if (duesOf({ ...aboutRent(property), month: p.period }).due_amount !== p.amount) throw new HttpError(409, dueChanged(property.name));
       }
-      for (const p of list) create('payment', payments, nextPaymentId++, { ...p, ...UNSENT }, actor);
-      return { count: list.length };
+      const rows = list.map((p) => create('payment', payments, nextPaymentId++, { ...p, ...UNSENT }, actor));
+      return { count: rows.length, payments: rows };
     },
     createPayment: async (p, actor) => create('payment', payments, nextPaymentId++, { ...p, ...UNSENT }, actor),
     // See sql.js
@@ -295,11 +310,13 @@ export function createMemoryStore() {
     async updateExpense(id, { memo, ...e }, actor) {
       const row = expenses.find((x) => x.id === id && canSee(actor, x));
       if (row) checkModify(row, actor);
+      if (row?.petty_cash && e.petty_cash !== null && row.status === 'confirmed') checkCash(id, e.spent_on, e.amount);
       return update('expense', expenses, id, e, actor, () => saveMemo(id, memo), memo ? ['memo_file'] : []);
     },
     async decideExpense(id, { amount, values, noPettyCash }, actor) {
       const row = expenses.find((x) => x.id === id && canSee(actor, x));
       if (row) checkDecision(row, amount, noPettyCash);
+      if (row && values.petty_cash) checkCash(id, row.spent_on, row.amount);
       return update('expense', expenses, id, values, actor);
     },
     async confirmExpenses(items, actor) {
@@ -310,12 +327,27 @@ export function createMemoryStore() {
       }
       for (const { id } of [...items].sort((a, b) => a.id - b.id)) update('expense', expenses, id, { status: 'confirmed' }, actor);
     },
-    listPettyCash: async () => [...pettyCash].map(([period, amount]) => ({ period, amount })).sort((a, b) => a.period.localeCompare(b.period)),
-    setPettyCash: async (period, amount) => void pettyCash.set(period, amount),
+    listPettyCash: async () => pettyRows(),
+    setPettyCash: async (period, amount, actor, used_before = 0) => void pettyCash.set(period, { amount, used_before }),
     listCategories: async () => categories.map(copy).sort((a, b) => a.name.localeCompare(b.name)),
     async createCategory({ name, petty_cash }) {
       if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, CATEGORY_EXISTS);
-      categories.push({ name, petty_cash });
+      categories.push({ name, petty_cash, replaces: null });
+    },
+    async updateCategory(oldName, { name, petty_cash }, actor, builtIn) {
+      if (builtIn) {
+        if (categories.some((c) => c.replaces === oldName)) return false;
+        if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, CATEGORY_EXISTS);
+        categories.push({ name, petty_cash, replaces: oldName });
+        for (const e of expenses) if (e.category === oldName) e.category = name;
+        return true;
+      }
+      const found = categories.find((c) => c.name === oldName);
+      if (!found) return false;
+      if (categories.some((c) => c !== found && c.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, CATEGORY_EXISTS);
+      Object.assign(found, { name, petty_cash });
+      for (const e of expenses) if (e.category === oldName) e.category = name;
+      return true;
     },
     async getMemo(id, actor) {
       const row = expenses.find((x) => x.id === id && canSee(actor, x));
@@ -372,6 +404,94 @@ export function createMemoryStore() {
     async listActivityUsers() {
       const names = new Map(activity.map((a) => [a.user_id, a.username]));
       return [...names].map(([user_id, username]) => ({ user_id, username })).sort((a, b) => a.username.localeCompare(b.username));
+    },
+
+    // ---- Data file: see exportData and importData in sql.js ----
+    async exportData(actor) {
+      return makeFile(actor, {
+        users: users.filter((u) => u.role === 'staff'),
+        properties, tenants, payments, rent_charges: charges, expenses,
+        expense_categories: categories,
+        petty_cash: [...pettyCash].map(([period, v]) => ({ period, ...v })),
+        activity_log: activity,
+      });
+    },
+    async importData({ admin: fileAdmin, tables: T, exportedAt }, actor) {
+      const me = users.find((u) => u.id === actor.id);
+      if (T.users.some((u) => u.username.toLowerCase() === me.username.toLowerCase() || u.email.toLowerCase() === me.email.toLowerCase())) {
+        throw new HttpError(409, 'A staff account in the file has the same username or email as you, the admin, so nothing was imported.');
+      }
+      const fileTenants = new Map(T.tenants.map((r) => [r.id, r])), fileExpenses = new Map(T.expenses.map((r) => [r.id, r]));
+      files = files.filter((f) => { const o = tenants.find((x) => x.id === f.tenant_id), n = fileTenants.get(f.tenant_id); return o && n && o.name === n.name && o.property_id === n.property_id; });
+      memos = memos.filter((m) => { const o = expenses.find((x) => x.id === m.expense_id), n = fileExpenses.get(m.expense_id); return o && n && o.description === n.description && o.amount === n.amount; });
+      users = users.filter((u) => u.role !== 'staff');
+      sessions = sessions.filter((s) => users.some((u) => u.id === s.user_id));
+      const ids = new Map();
+      for (const { id, ...u } of T.users) {
+        ids.set(id, nextUserId);
+        users.push({ ...u, id: nextUserId++, role: 'staff', created_at: u.created_at ?? stamp() });
+      }
+      const userOf = userMapper(fileAdmin.id, actor.id, ids);
+      const rows = (name) => T[name].map((r) => {
+        const o = { ...r };
+        for (const c of USER_COLUMNS[name]) o[c] = userOf(o[c]);
+        // This store keeps times as YYYY-MM-DD HH:MM:SS (UTC), except in the log
+        if (name !== 'activity_log') for (const c of Object.keys(o)) if (c.endsWith('_at') && o[c]) o[c] = o[c].slice(0, 19).replace('T', ' ');
+        return o;
+      });
+      properties = rows('properties').map((p) => ({ ...p, address: p.address ?? '' })); // empty in the file is null
+      tenants = rows('tenants');
+      payments = rows('payments');
+      charges = rows('rent_charges').map(({ created_at, ...c }) => c);
+      expenses = rows('expenses');
+      categories.splice(0, categories.length, ...rows('expense_categories').map(({ name, petty_cash, replaces }) => ({ name, petty_cash, replaces })));
+      pettyCash.clear();
+      for (const { period, amount, used_before } of rows('petty_cash')) pettyCash.set(period, { amount, used_before: used_before ?? 0 });
+      activity.splice(0, activity.length, ...rows('activity_log').map((a) => ({ ...a, changes: JSON.parse(a.changes) })));
+      const next = (list) => list.reduce((m, r) => Math.max(m, r.id), 0) + 1;
+      nextPropertyId = next(properties);
+      nextTenantId = next(tenants);
+      nextPaymentId = next(payments);
+      nextExpenseId = next(expenses);
+      nextActivityId = next(activity);
+      addActivity([importEntry(actor, exportedAt, T)]);
+    },
+
+    async resetData(actor, sample = false) {
+      properties = [];
+      tenants = [];
+      files = [];
+      payments = [];
+      charges = [];
+      expenses = [];
+      memos = [];
+      categories.splice(0);
+      pettyCash.clear();
+      activity.splice(0);
+      users = users.filter((u) => u.role !== 'staff');
+      sessions = sessions.filter((s) => users.some((u) => u.id === s.user_id));
+      if (sample) {
+        // 100 properties with 3 months of rent and expenses (see bigSample.js)
+        const data = bigSample(actor.id);
+        const at = data.properties.map((p) => {
+          const row = { id: nextPropertyId++, code: newCode(p), ...p, created_by: actor.id, created_at: stamp() };
+          properties.push(row);
+          return row;
+        });
+        for (const { index, ...t } of data.tenants) {
+          const row = { id: nextTenantId++, property_id: at[index].id, ...t, created_at: stamp() };
+          tenants.push(row);
+          charges.push(...data.charges.filter((c) => c.index === index).map(({ index: _, ...c }) => ({ ...c, property_id: row.property_id, tenant_id: row.id })));
+        }
+        const text = (date) => (date ? date.toISOString().slice(0, 19).replace('T', ' ') : null);
+        for (const { index, ...pay } of data.payments) {
+          payments.push({ id: nextPaymentId++, property_id: at[index].id, ...UNSENT, ...pay, sent_at: text(pay.sent_at), received_at: text(pay.received_at), created_by: actor.id, created_at: stamp() });
+        }
+        for (const { index, ...exp } of data.expenses) {
+          expenses.push({ id: nextExpenseId++, property_id: index === null ? null : at[index].id, ...exp, created_by: actor.id, created_at: stamp() });
+        }
+      }
+      addActivity([resetEntry(actor, sample)]);
     },
 
     hasAdmin: async () => users.some((u) => u.role === 'admin'),

@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { CATEGORY_LABEL, LOCATION_LABEL, money } from '../utils.js';
 import Modal from './Modal.jsx';
 
-export const ACTIONS = { create: 'Added', read: 'Viewed', update: 'Edited', delete: 'Deleted', login: 'Logged in', logout: 'Logged out', failed: 'Wrong password' };
+export const ACTIONS = { create: 'Added', read: 'Viewed', update: 'Edited', delete: 'Deleted', login: 'Logged in', logout: 'Logged out', failed: 'Wrong password', import: 'Imported data', reset: 'Deleted all data', sample: 'Loaded sample data', export: 'Exported data', password: 'Password changed' };
 const TENANT_ACTIONS = { create: 'Tenant added', read: 'Viewed', update: 'Tenant edited', delete: 'Tenant deleted' };
 const PAYMENT_ACTIONS = { create: 'Rent paid', read: 'Viewed', update: 'Payment edited', delete: 'Payment deleted' };
 const STATUS_ACTIONS = {
@@ -13,7 +13,7 @@ const STATUS_ACTIONS = {
   'received,pending': 'Receiving cancelled',
 };
 const EXPENSE_STATUS_ACTIONS = { confirmed: 'Expense confirmed', later: 'Put off until later' }; // by new status
-export const RECORD_TYPES = { property: 'Property', tenant: 'Tenant', payment: 'Payment', expense: 'Expense', account: 'Login' };
+export const RECORD_TYPES = { property: 'Property', tenant: 'Tenant', payment: 'Payment', expense: 'Expense', category: 'Expense category', petty_cash: 'Petty cash', staff: 'Staff account', account: 'Login & data' };
 
 const FIELDS = {
   code: 'Property ID',
@@ -58,13 +58,17 @@ const FIELDS = {
   petty_cash: 'Petty cash',
   memo_file: 'Cash memo',
   ip: 'IP address',
+  file_made: 'File made',
+  rows: 'Rows',
   device: 'Device',
+  added: 'Added',
+  email: 'Email',
 };
 
 function show(field, value) {
   if (field === 'petty_cash') return value ? 'yes' : 'no';
   if (value === null || value === '') return 'empty';
-  if (['amount', 'monthly_rent', 'advance_rent'].includes(field)) return money(value);
+  if (['amount', 'monthly_rent', 'advance_rent', 'added'].includes(field)) return money(value);
   if (field === 'location') return LOCATION_LABEL[value] || value;
   return field === 'category' ? CATEGORY_LABEL[value] || value : String(value);
 }
@@ -149,7 +153,7 @@ export default function ActivityList({ filters, showRecord = false }) {
                   <td data-label="Record">
                     {e.label}
                     <div className="muted small">
-                      {e.record_type === 'account' ? `${e.role === 'admin' ? 'Admin' : 'Staff'} account` : `${RECORD_TYPES[e.record_type]} #${e.record_id}`}
+                      {e.record_type === 'account' ? `${e.role === 'admin' ? 'Admin' : 'Staff'} account` : ['category', 'petty_cash'].includes(e.record_type) ? RECORD_TYPES[e.record_type] : `${RECORD_TYPES[e.record_type] ?? e.record_type} #${e.record_id}`}
                     </div>
                   </td>
                 )}

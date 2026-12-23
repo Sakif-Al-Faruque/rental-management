@@ -120,6 +120,8 @@ export const EXPENSE_CATEGORIES = [
   ['other', 'Other'],
 ];
 export const CATEGORY_LABEL = Object.fromEntries(EXPENSE_CATEGORIES);
+/** The built-in categories that were not edited into an added one. added: [{ name, petty_cash, replaces }] */
+export const builtInCategories = (added) => EXPENSE_CATEGORIES.filter(([value]) => !added.some((c) => c.replaces === value));
 
 // [status, label, badge style]
 export const EXPENSE_STATUSES = [

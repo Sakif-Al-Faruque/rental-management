@@ -18,7 +18,7 @@ export default function ActivityPage() {
         <div>
           <h1>Activity log</h1>
           <p className="muted">
-            Who logged in or out, and who added, viewed, edited or deleted each record. Repeat views by the same person within an hour are logged once.
+            Everything done in the app: logins and logouts, every record added, viewed, edited or deleted, rent collections, expense requests, categories, petty cash, staff accounts and data exports, imports and resets. Repeat views by the same person within an hour are logged once.
           </p>
         </div>
       </header>

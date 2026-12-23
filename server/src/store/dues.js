@@ -74,11 +74,17 @@ export function duesOf({ tenant, charges, paid, month }) {
     extra -= used;
   }
   const due = open.filter((c) => c.period <= month && c.left > 0);
+  // Rent of earlier months that was still unpaid when this month began. Paying it during this month counts
+  // for this month, so those payments don't lower it.
+  const before = open.filter((c) => c.period < month);
+  const prevDue = cents(Math.max(0, before.reduce((s, c) => s + c.amount - (paid.get(c.period) ?? 0), 0)));
   const own = open.find((c) => c.period === month);
   return {
     charge: own?.amount ?? null,
     charge_due: own?.left ?? 0,
     due_amount: cents(due.reduce((s, c) => s + c.left, 0)),
     due_months: due.length,
+    prev_due: prevDue,
+    due_periods: due.map((c) => ({ period: c.period, amount: c.left })), // which months are unpaid, and how much of each
   };
 }

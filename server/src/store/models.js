@@ -101,6 +101,7 @@ export function defineModels(sequelize) {
   const Category = sequelize.define('expense_category', {
     name: { type: DataTypes.STRING(40), allowNull: false },
     petty_cash: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true }, // may be paid from the petty cash
+    replaces: DataTypes.STRING(20), // the built-in category it took the place of when that was edited; otherwise empty
     created_by,
   }, {
     ...options,
@@ -111,6 +112,8 @@ export function defineModels(sequelize) {
   const PettyCash = sequelize.define('petty_cash', {
     period: { type: DataTypes.CHAR(7), primaryKey: true }, // YYYY-MM
     amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    // What the Cash button had paid in this month when the amount was last added: from then on it counts as used again from zero
+    used_before: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     created_by, // who set it last
   }, { ...options, tableName: 'petty_cash' });
   // The cash memo of an expense: a PDF
@@ -131,6 +134,7 @@ export function defineModels(sequelize) {
     phone: { type: DataTypes.STRING(25), allowNull: false },
     password_hash: { type: DataTypes.STRING(200), allowNull: false },
     photo: DataTypes.TEXT, // staff photo under 10 KB, as a data URL
+    location: DataTypes.STRING(20), // dhaka | ishwardi: where a staff member works; empty for the admin
   }, { ...options, tableName: 'users' });
 
   const Session = sequelize.define('session', {

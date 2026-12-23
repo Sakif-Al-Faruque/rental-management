@@ -85,8 +85,6 @@ export default function TenantsPage({ user, location, setLocation }) {
 
         {!tenants ? (
           <p className="empty">{error ? 'The tenants could not be loaded.' : 'Loading…'}</p>
-        ) : !visible.length ? (
-          <p className="empty">{tenants.length ? 'No tenants match the filters.' : 'No tenants yet. Edit a property on the Rent page and switch it to Occupied.'}</p>
         ) : (
           <div className="table-wrap">
             <table className="table compact stack tenants">
@@ -103,6 +101,11 @@ export default function TenantsPage({ user, location, setLocation }) {
                 </tr>
               </thead>
               <tbody>
+                {visible.length === 0 && (
+                  <tr className="empty-row">
+                    <td colSpan={99}>{tenants.length ? 'No tenants match the filters.' : 'No tenants yet. Edit a property on the Rent page and switch it to Occupied.'}</td>
+                  </tr>
+                )}
                 {visible.map((t) => (
                   <tr key={t.id}>
                     <td>

@@ -1,7 +1,10 @@
 // SQL store built on Sequelize. Works with any dialect listed in DIALECTS.
 import { DataTypes, Sequelize, Op, fn, col } from 'sequelize';
 import { defineModels } from './models.js';
-import { HttpError, todayInBangladesh } from '../validate.js';
+import { HttpError, parsePeriod, todayInBangladesh } from '../validate.js';
+import { checkPettyCash } from './pettyCash.js';
+import { bigSample } from './bigSample.js';
+import { importEntry, makeFile, resetEntry, TABLES, USER_COLUMNS, userMapper } from './backup.js';
 import { logEntry, tenantEntry, tenantInfo, dueChanged, NO_DEED, TENANT_CHANGED } from './activity.js';
 import { currentPeriod, duesOf, planCharges } from './dues.js';
 import { collectionChanged, MOVED, paymentInfo, SENT, STEPS, stepValues, sumOf, undoValues } from './transfers.js';
@@ -57,7 +60,7 @@ async function createDatabase(config) {
 }
 
 // Databases from earlier versions lack these columns; sync() only creates missing tables
-async function addMissingColumns(sequelize, { Property, Tenant, Payment, Expense, Category, Activity }) {
+async function addMissingColumns(sequelize, { Property, Tenant, Payment, Expense, Category, PettyCash, Activity, User }) {
   const db = sequelize.getQueryInterface();
   const add = async ({ tableName }, column, type = DataTypes.INTEGER, options = {}) => {
     if (column in (await db.describeTable(tableName))) return false;
@@ -67,11 +70,14 @@ async function addMissingColumns(sequelize, { Property, Tenant, Payment, Expense
   };
   for (const Model of [Property, Payment, Expense]) await add(Model, 'created_by');
   await add(Property, 'location', DataTypes.STRING(20));
+  await add(User, 'location', DataTypes.STRING(20));
   await add(Property, 'code', DataTypes.STRING(20), { unique: true });
   await add(Tenant, 'passport', DataTypes.STRING(20));
   await add(Expense, 'status', DataTypes.STRING(10));
   await add(Expense, 'petty_cash', DataTypes.BOOLEAN);
   await add(Category, 'petty_cash', DataTypes.BOOLEAN, { allowNull: false, defaultValue: true });
+  await add(Category, 'replaces', DataTypes.STRING(20));
+  await add(PettyCash, 'used_before', DataTypes.DECIMAL(12, 2), { allowNull: false, defaultValue: 0 });
   await add(Payment, 'status', DataTypes.STRING(10), { allowNull: false, defaultValue: 'collected' });
   for (const step of ['sent', 'received']) {
     await add(Payment, `${step}_on`, DataTypes.DATEONLY);
@@ -131,23 +137,28 @@ async function addMissingCodes({ Property }) {
   if (rows.length) console.log(`[db] Gave ${rows.length} properties an ID`);
 }
 
-async function seed(sequelize, { Property, Tenant, Payment, Expense }) {
+async function seed(sequelize, { Property, Tenant, Payment, Expense, User }) {
   // Sample data is on by default in development and off by default when live
   const wanted = process.env.SEED_SAMPLE_DATA || (process.env.NODE_ENV === 'production' ? 'false' : 'true');
-  if (wanted === 'false' || (await Property.count()) > 0) return;
+  // Only into a new database: one with accounts was used already, maybe emptied on purpose with a reset
+  if (wanted === 'false' || (await Property.count()) > 0 || (await User.count()) > 0) return;
 
+  // All or nothing, so a failure can't leave half of the sample data behind
+  const n = await sequelize.transaction((transaction) => insertSample({ Property, Tenant, Payment, Expense }, transaction));
+  console.log(`[db] Inserted sample data: ${n.properties} properties, ${n.payments} payments, ${n.expenses} expenses`);
+}
+
+// The standard sample data: properties with their IDs, tenants, rent payments and expenses
+async function insertSample({ Property, Tenant, Payment, Expense }, transaction) {
   const payments = samplePayments();
   const expenses = sampleExpenses();
-  // All or nothing, so a failure can't leave half of the sample data behind
-  await sequelize.transaction(async (transaction) => {
-    const ids = [];
-    for (const p of sampleProperties) ids.push((await Property.create(p, { transaction })).id);
-    const link = ({ index, ...row }) => ({ ...row, property_id: index === null ? null : ids[index] });
-    await Tenant.bulkCreate(sampleTenants().map(link), { transaction });
-    await Payment.bulkCreate(payments.map(link), { transaction });
-    await Expense.bulkCreate(expenses.map(link), { transaction });
-  });
-  console.log(`[db] Inserted sample data: ${sampleProperties.length} properties, ${payments.length} payments, ${expenses.length} expenses`);
+  const ids = [];
+  for (const p of sampleProperties) ids.push((await Property.create({ ...p, code: await newCode(Property, p, new Date(), transaction) }, { transaction })).id);
+  const link = ({ index, ...row }) => ({ ...row, property_id: index === null ? null : ids[index] });
+  await Tenant.bulkCreate(sampleTenants().map(link), { transaction });
+  await Payment.bulkCreate(payments.map(link), { transaction });
+  await Expense.bulkCreate(expenses.map(link), { transaction });
+  return { properties: ids.length, payments: payments.length, expenses: expenses.length };
 }
 
 // Drivers return DECIMAL values and sums as text; the API returns numbers
@@ -249,12 +260,14 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
     MODELS[type].findOne({ where: { id, ...own(actor) }, transaction, lock: transaction.LOCK.UPDATE });
   // values: the new values, or a function that makes them from the row as it is now
   // replaced: fields to log even when their value stays the same
-  const update = (type, id, values, actor, also, replaced = []) =>
+  // first(transaction): runs before anything else, its result goes to values as the third argument
+  const update = (type, id, values, actor, also, replaced = [], first) =>
     sequelize.transaction(async (transaction) => {
+      const locked = await first?.(transaction);
       const found = await findForChange(type, id, actor, transaction);
       if (!found) return null;
       const before = await read(type, id, transaction);
-      await found.update(typeof values === 'function' ? await values(found, transaction) : values, { transaction });
+      await found.update(typeof values === 'function' ? await values(found, transaction, locked) : values, { transaction });
       const after = await read(type, id, transaction);
       const entry = logEntry(actor, 'update', type, after, before, after);
       for (const f of replaced) entry.changes[f] = [before[f], after[f]];
@@ -391,6 +404,24 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
       throw err;
     });
 
+  // Locks the petty cash rows, so two expenses paid at the same moment can't both take the last of it.
+  // It must come first in the transaction: MySQL reads what was saved before the first plain read, and taking
+  // this lock after the expense's own row could deadlock with the other one.
+  const lockPettyCash = async (transaction) =>
+    (await PettyCash.findAll({ order: [['period', 'ASC']], transaction, lock: transaction.LOCK.UPDATE })).map(pettyRow);
+  function pettyRow({ period, amount, used_before }) {
+    return { period, amount: Number(amount), used_before: Number(used_before) };
+  }
+  // Throws unless the petty cash of the month has the amount left; expense id is not counted as used
+  async function checkCash(rows, id, spentOn, amount, transaction) {
+    const period = String(spentOn).slice(0, 7), { from, to } = parsePeriod(period);
+    const used = await Expense.sum('amount', {
+      where: { id: { [Op.ne]: id }, petty_cash: true, status: { [Op.or]: [null, 'confirmed'] }, spent_on: { [Op.gte]: from, [Op.lt]: to } },
+      transaction,
+    });
+    checkPettyCash(rows, period, Number(used || 0), Number(amount));
+  }
+
   return {
     // actor: the logged-in user { id, username, role }
     async listProperties(month, actor) {
@@ -494,7 +525,7 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
         }
         const rows = (await Payment.findAll({ ...withProperty, where: { id: saved }, order: ['id'], transaction })).map(flat);
         await log(rows.map((row) => logEntry(actor, 'create', 'payment', row, {}, row)), transaction);
-        return { count: rows.length };
+        return { count: rows.length, payments: rows }; // the page makes an invoice of each
       }),
     // Sends or receives the payments of one month. Compared with the amounts on the user's screen, like above.
     movePayments: (step, { period, items, values }, actor) =>
@@ -546,16 +577,19 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
     },
     createExpense: ({ memo, ...e }, actor) => create('expense', e, actor, undefined, (id, transaction) => saveMemo(id, memo, transaction)),
     updateExpense: (id, { memo, ...e }, actor) =>
-      update('expense', id, async (found, transaction) => {
+      update('expense', id, async (found, transaction, pettyCash) => {
         checkModify(found, actor);
+        // Still paid from the petty cash: the new amount or month must fit in it too
+        if (found.petty_cash && e.petty_cash !== null && found.status === 'confirmed') await checkCash(pettyCash, id, e.spent_on, e.amount, transaction);
         await saveMemo(id, memo, transaction);
         return e;
-      }, actor, undefined, memo ? ['memo_file'] : []),
+      }, actor, undefined, memo ? ['memo_file'] : [], actor.role === 'admin' ? lockPettyCash : undefined),
     decideExpense: (id, { amount, values, noPettyCash }, actor) =>
-      update('expense', id, (found) => {
+      update('expense', id, async (found, transaction, pettyCash) => {
         checkDecision(found, amount, noPettyCash);
+        if (values.petty_cash) await checkCash(pettyCash, id, found.spent_on, found.amount, transaction);
         return values;
-      }, actor),
+      }, actor, undefined, [], values.petty_cash ? lockPettyCash : undefined),
     confirmExpenses: (items, actor) =>
       sequelize.transaction(async (transaction) => {
         const where = { id: items.map((x) => x.id), ...own(actor) };
@@ -568,9 +602,9 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
         await Expense.update({ status: 'confirmed' }, { where, transaction });
         await log(rows.map((row) => logEntry(actor, 'update', 'expense', row, row, { ...row, status: 'confirmed' })), transaction);
       }),
-    listPettyCash: async () => (await PettyCash.findAll({ order: [['period', 'ASC']] })).map(({ period, amount }) => ({ period, amount: Number(amount) })),
-    setPettyCash: (period, amount, actor) => PettyCash.upsert({ period, amount, created_by: actor.id }),
-    listCategories: async () => (await Category.findAll({ order: [['name', 'ASC']] })).map(({ name, petty_cash }) => ({ name, petty_cash })),
+    listPettyCash: async () => (await PettyCash.findAll({ order: [['period', 'ASC']] })).map(pettyRow),
+    setPettyCash: (period, amount, actor, used_before = 0) => PettyCash.upsert({ period, amount, used_before, created_by: actor.id }),
+    listCategories: async () => (await Category.findAll({ order: [['name', 'ASC']] })).map(({ name, petty_cash, replaces }) => ({ name, petty_cash, replaces: replaces ?? null })),
     async createCategory({ name, petty_cash }, actor) {
       const same = (await Category.findAll()).some((c) => c.name.toLowerCase() === name.toLowerCase());
       if (same) throw new HttpError(409, CATEGORY_EXISTS);
@@ -581,6 +615,25 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
         throw err;
       }
     },
+    // Returns false when there is no such added category. builtIn: the built-in category oldName is the key of;
+    // it becomes an added category, which takes its place.
+    updateCategory: (oldName, { name, petty_cash }, actor, builtIn) =>
+      sequelize.transaction(async (transaction) => {
+        const all = await Category.findAll({ transaction, lock: transaction.LOCK.UPDATE });
+        if (builtIn) {
+          if (all.some((c) => c.replaces === oldName)) return false;
+          if (all.some((c) => c.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, CATEGORY_EXISTS);
+          await Category.create({ name, petty_cash, replaces: oldName, created_by: actor.id }, { transaction });
+          await Expense.update({ category: name }, { where: { category: oldName }, transaction });
+          return true;
+        }
+        const found = all.find((c) => c.name === oldName);
+        if (!found) return false;
+        if (all.some((c) => c !== found && c.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, CATEGORY_EXISTS);
+        await found.update({ name, petty_cash, created_by: actor.id }, { transaction });
+        if (name !== oldName) await Expense.update({ category: name }, { where: { category: oldName }, transaction });
+        return true;
+      }),
     async getMemo(id, actor) {
       const file = await ExpenseFile.findOne({ where: { expense_id: id }, include: { model: Expense, as: 'expense', where: own(actor), required: true } });
       return file && { expense: await read('expense', id), file_name: file.file_name, data: file.data };
@@ -639,6 +692,97 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
       Activity.findAll({ attributes: ['user_id', 'username'], group: ['user_id', 'username'], order: ['username', 'user_id'], raw: true }),
 
     // ---- Users ----
+    // ---- Data file (see backup.js) ----
+    async exportData(actor) {
+      const all = (Model, order = [['id', 'ASC']]) => Model.findAll({ order, raw: true });
+      const [users, properties, tenants, payments, rent_charges, expenses, expense_categories, petty_cash, activity_log] = await Promise.all([
+        User.findAll({ where: { role: 'staff' }, order: [['id', 'ASC']], raw: true }),
+        all(Property), all(Tenant), all(Payment), all(RentCharge), all(Expense),
+        all(Category, [['name', 'ASC']]), all(PettyCash, [['period', 'ASC']]), all(Activity),
+      ]);
+      return makeFile(actor, { users, properties, tenants, payments, rent_charges, expenses, expense_categories, petty_cash, activity_log });
+    },
+    // Replaces everything with the file, except the admin's own account. One transaction: all or nothing.
+    importData: ({ admin: fileAdmin, tables: T, exportedAt }, actor) =>
+      sequelize.transaction(async (transaction) => {
+        const t = { transaction };
+        const me = await User.findByPk(actor.id, t);
+        if (T.users.some((u) => u.username.toLowerCase() === me.username.toLowerCase() || u.email.toLowerCase() === me.email.toLowerCase())) {
+          throw new HttpError(409, 'A staff account in the file has the same username or email as you, the admin, so nothing was imported.');
+        }
+        // Pictures and PDFs are not in the file: those of tenants and expenses that are the same in it are kept
+        const [oldTenants, oldExpenses] = await Promise.all([
+          Tenant.findAll({ attributes: ['id', 'property_id', 'name'], raw: true, ...t }),
+          Expense.findAll({ attributes: ['id', 'description', 'amount'], raw: true, ...t }),
+        ]);
+        const fileTenants = new Map(T.tenants.map((r) => [r.id, r])), fileExpenses = new Map(T.expenses.map((r) => [r.id, r]));
+        const keepTenants = oldTenants.filter((o) => fileTenants.get(o.id)?.name === o.name && fileTenants.get(o.id).property_id === o.property_id).map((o) => o.id);
+        const keepExpenses = oldExpenses.filter((o) => fileExpenses.get(o.id)?.description === o.description && fileExpenses.get(o.id).amount === Number(o.amount)).map((o) => o.id);
+        const notIn = (ids) => ({ [Op.notIn]: ids.length ? ids : [0] });
+        await TenantFile.destroy({ where: { tenant_id: notIn(keepTenants) }, ...t });
+        await ExpenseFile.destroy({ where: { expense_id: notIn(keepExpenses) }, ...t });
+        for (const Model of [Activity, PettyCash, Category, RentCharge, Payment]) await Model.destroy({ where: {}, ...t });
+        await Expense.destroy({ where: { id: notIn([...fileExpenses.keys()]) }, ...t });
+        await Tenant.destroy({ where: { id: notIn([...fileTenants.keys()]) }, ...t });
+        await Property.destroy({ where: { id: notIn(T.properties.map((r) => r.id)) }, ...t });
+        await Property.update({ code: null }, { where: {}, ...t }); // the codes may move between the rows that stay
+
+        // Staff get new ids; the file's admin is the current admin
+        await User.destroy({ where: { role: 'staff' }, ...t }); // their sessions go with them
+        const ids = new Map();
+        for (const { id, ...u } of T.users) ids.set(id, (await User.create({ ...u, role: 'staff', admin_slot: null }, t)).id);
+        const userOf = userMapper(fileAdmin.id, actor.id, ids);
+        const rows = (name) => T[name].map((r) => {
+          const o = { ...r };
+          for (const c of USER_COLUMNS[name]) o[c] = userOf(o[c]);
+          if (name === 'properties') o.address ??= ''; // the file keeps an empty address as null; the table needs text
+          return o;
+        });
+        const insert = async (Model, name, upsert) => {
+          const list = rows(name);
+          for (let i = 0; i < list.length; i += 500) {
+            await Model.bulkCreate(list.slice(i, i + 500), { ...t, ...(upsert && { updateOnDuplicate: Object.keys(TABLES[name]).filter((c) => c !== 'id') }) });
+          }
+        };
+        await insert(Property, 'properties', true);
+        await insert(Tenant, 'tenants', true);
+        await insert(Expense, 'expenses', true);
+        await insert(Payment, 'payments');
+        await insert(RentCharge, 'rent_charges');
+        await insert(Category, 'expense_categories');
+        await insert(PettyCash, 'petty_cash');
+        await insert(Activity, 'activity_log');
+        // PostgreSQL counts ids itself: the next new row must come after the imported ones
+        if (sequelize.getDialect() === 'postgres') {
+          for (const table of ['properties', 'tenants', 'payments', 'rent_charges', 'expenses', 'activity_log', 'users']) {
+            await sequelize.query(`SELECT setval(pg_get_serial_sequence('"${table}"', 'id'), GREATEST(COALESCE(MAX(id), 0), 1), MAX(id) IS NOT NULL) FROM "${table}"`, t);
+          }
+        }
+        await log([importEntry(actor, exportedAt, T)], transaction);
+      }),
+
+    // Deletes all data except the admin's own account. The log keeps only the reset.
+    // sample: then fills the app with the standard sample data instead.
+    resetData: (actor, sample = false) =>
+      sequelize.transaction(async (transaction) => {
+        const all = { where: {}, transaction };
+        for (const Model of [TenantFile, ExpenseFile, Activity, PettyCash, Category, RentCharge, Payment, Expense, Tenant, Property]) await Model.destroy(all);
+        await User.destroy({ where: { role: 'staff' }, transaction }); // their sessions go with them
+        if (sample) {
+          // 100 properties with 3 months of rent and expenses (see bigSample.js)
+          const data = bigSample(actor.id);
+          const ids = [];
+          for (const p of data.properties) ids.push((await Property.create({ ...p, code: await newCode(Property, p, new Date(), transaction), created_by: actor.id }, { transaction })).id);
+          const link = ({ index, ...row }) => ({ ...row, property_id: index === null ? null : ids[index], created_by: actor.id });
+          await Tenant.bulkCreate(data.tenants.map(({ index, ...t }) => ({ ...t, property_id: ids[index] })), { transaction });
+          const tenantOf = new Map((await Tenant.findAll({ where: { left_on: null }, transaction })).map((t) => [t.property_id, t.id]));
+          await RentCharge.bulkCreate(data.charges.map(({ index, ...c }) => ({ ...c, property_id: ids[index], tenant_id: tenantOf.get(ids[index]) })), { transaction });
+          await Payment.bulkCreate(data.payments.map(link), { transaction });
+          await Expense.bulkCreate(data.expenses.map(link), { transaction });
+        }
+        await log([resetEntry(actor, sample)], transaction);
+      }),
+
     hasAdmin: async () => (await User.count({ where: { role: 'admin' } })) > 0,
     findUserByLogin: async (login) => plain(await User.findOne({ where: { [login.includes('@') ? 'email' : 'username']: login } })),
     async createUser(values) {

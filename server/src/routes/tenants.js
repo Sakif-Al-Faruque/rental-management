@@ -8,7 +8,9 @@ const router = Router();
 const handle = (fn) => (req, res, next) => fn(req, res).catch(next);
 
 // Current and past tenants. They are added and archived through their property (see properties.js).
+// The Tenants page is for the admin only
 router.get('/', handle(async (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only the admin can see the tenants list');
   const rows = await getStore().listTenants(req.user);
   await logReads(req.user, 'tenant', rows);
   res.json(rows);

@@ -1,4 +1,4 @@
-const APP_NAME = 'Rental Manager';
+import Logo, { APP_NAME } from './Logo.jsx';
 
 export default function Footer({ pages, page, db }) {
   const year = new Date().getFullYear(); // always the current year, nothing to update by hand
@@ -10,7 +10,9 @@ export default function Footer({ pages, page, db }) {
       <div className="footer-inner">
         <div className="footer-top">
           <div>
-            <div className="footer-brand">🏢 {APP_NAME}</div>
+            <div className="footer-brand">
+              <Logo size={22} /> {APP_NAME}
+            </div>
             <p>Rent, expenses and profit for your apartments and shops.</p>
           </div>
           <nav className="footer-links" aria-label="Footer">

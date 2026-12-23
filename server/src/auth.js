@@ -15,7 +15,7 @@ export function passwordGate(user, password) {
     const [scheme, encoded = ''] = (req.headers.authorization || '').split(' ');
     const given = digest(Buffer.from(encoded, 'base64').toString('utf8'));
     if (scheme.toLowerCase() === 'basic' && timingSafeEqual(given, expected)) return next();
-    res.set('WWW-Authenticate', 'Basic realm="Rental Manager", charset="UTF-8"');
+    res.set('WWW-Authenticate', 'Basic realm="Rent Management", charset="UTF-8"');
     res.status(401).send('Login required');
   };
 }
@@ -100,8 +100,8 @@ export async function currentUser(req) {
   return token ? getStore().getSessionUser(sessionId(token), new Date()) : null;
 }
 
-export const publicUser = ({ id, role, username, email, phone, photo, created_at }) =>
-  ({ id, role, username, email, phone, photo, created_at });
+export const publicUser = ({ id, role, username, email, phone, photo, location = null, created_at }) =>
+  ({ id, role, username, email, phone, photo, location, created_at });
 
 // ---- Route guards ----
 export async function requireUser(req, res, next) {

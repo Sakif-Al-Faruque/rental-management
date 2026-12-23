@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRowScroll } from '../useRowScroll.js';
 import { api } from '../api.js';
-import { CATEGORY_LABEL, EXPENSE_CATEGORIES, EXPENSE_STATUSES, expenseStatus, isWaiting, money, monthLabel } from '../utils.js';
+import { CATEGORY_LABEL, EXPENSE_CATEGORIES, builtInCategories, EXPENSE_STATUSES, expenseStatus, isWaiting, money, monthLabel } from '../utils.js';
 import PeriodBar from '../components/PeriodBar.jsx';
 import BulkExpenseConfirm from '../components/BulkExpenseConfirm.jsx';
 import CategoryForm from '../components/CategoryForm.jsx';
+import LocationToggle from '../components/LocationToggle.jsx';
 import ExpenseForm from '../components/ExpenseForm.jsx';
 import ExpensePreview from '../components/ExpensePreview.jsx';
 import ExpenseStatus from '../components/ExpenseStatus.jsx';
@@ -14,12 +16,12 @@ import { LogModal } from '../components/ActivityList.jsx';
 const nameOf = (category) => CATEGORY_LABEL[category] || category; // added categories are stored by their name
 const GENERAL = 'general'; // filter value for building-wide expenses
 
-export default function ExpensesPage({ user, month, setMonth }) {
+export default function ExpensesPage({ user, month, setMonth, location, setLocation }) {
   const isAdmin = user.role === 'admin'; // staff see only their own rows and can't delete; the server enforces both
   const [yearMode, setYearMode] = useState(false);
   const period = yearMode ? month.slice(0, 4) : month;
-  const [expenses, setExpenses] = useState([]);
-  const [summary, setSummary] = useState({ properties: [], general_expenses: 0 });
+  const [allExpenses, setExpenses] = useState([]);
+  const [allSummary, setSummary] = useState({ properties: [], general_expenses: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [propertyFilter, setPropertyFilter] = useState('all'); // 'all' | GENERAL | property id
@@ -53,6 +55,24 @@ export default function ExpensesPage({ user, month, setMonth }) {
     load();
   }, [load]);
 
+  // The location applies to the whole page, like on the Rent page: the blocks, the panels and the list.
+  // Building-wide expenses belong to no location, so they show only with every location. Petty cash is for all locations.
+  const summary = useMemo(
+    () => (location ? { ...allSummary, properties: allSummary.properties.filter((p) => p.location === location), general_expenses: 0 } : allSummary),
+    [allSummary, location]
+  );
+  const expenses = useMemo(() => {
+    if (!location) return allExpenses;
+    const here = new Set(summary.properties.map((p) => p.id));
+    return allExpenses.filter((e) => here.has(e.property_id));
+  }, [allExpenses, summary, location]);
+  useEffect(() => setPropertyFilter('all'), [location]);
+
+  // By property, By category and the expense list show 5 rows at a time; the rest scroll
+  const byProperty = useRowScroll(5);
+  const byCategoryBox = useRowScroll(5);
+  const listBox = useRowScroll(5);
+
   const totals = useMemo(() => {
     const t = { expenses: 0, rent: 0 };
     for (const p of summary.properties) {
@@ -71,8 +91,17 @@ export default function ExpensesPage({ user, month, setMonth }) {
   }, [expenses]);
   const confirmedCount = expenses.filter((e) => expenseStatus(e) === 'confirmed').length;
   const pettyCash = summary.petty_cash ?? 0;
+  const pettyUsed = summary.petty_cash_used ?? 0;
+  const pettyLeft = Math.max(0, Math.round((pettyCash - pettyUsed) * 100) / 100); // what the Cash button paid is taken off
   const exceeded = totals.expenses - pettyCash;
   const waiting = expenses.filter(isWaiting).reduce((s, e) => s + e.amount, 0);
+  const requests = expenses.filter((e) => e.status === 'pending');
+  const pendingTotal = requests.reduce((s, e) => s + e.amount, 0);
+  // The pending block opens the table with only the pending requests
+  function showPending() {
+    setStatusFilter('pending');
+    document.getElementById('expense-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   const maxCategory = byCategory[0]?.amount || 1;
 
   const visible = expenses.filter((e) => {
@@ -120,13 +149,13 @@ export default function ExpensesPage({ user, month, setMonth }) {
   }
 
   async function savePettyCash(amount) {
-    await api.setPettyCash(month, amount);
+    await api.addPettyCash(month, amount);
     await load();
     setSettingPettyCash(false);
   }
 
-  async function addCategory(category) {
-    await api.createCategory(category);
+  async function addCategory(category, oldName) {
+    await (oldName ? api.updateCategory(oldName, category) : api.createCategory(category));
     await load();
     setAddingCategory(false);
   }
@@ -175,25 +204,37 @@ export default function ExpensesPage({ user, month, setMonth }) {
 
       {error && <div className="banner error">{error}</div>}
 
-      <PeriodBar value={month} onChange={setMonth} yearMode={yearMode} setYearMode={setYearMode} />
+      <PeriodBar value={month} onChange={setMonth} yearMode={yearMode} setYearMode={setYearMode}>
+        {isAdmin && <LocationToggle value={location} onChange={setLocation} />}
+      </PeriodBar>
 
-      <section className="cards">
+      <section className="cards expense-cards">
         <div className="card">
           <span className="card-label">Total expenses</span>
           <span className="card-value">{money(totals.expenses)}</span>
           <span className="card-sub">{waiting ? `${money(waiting)} more not confirmed yet` : `${confirmedCount} confirmed in ${periodName}`}</span>
         </div>
+        <button type="button" className="card card-link card-button" onClick={showPending}>
+          <span className="card-label">Remaining expenses</span>
+          <span className={`card-value ${pendingTotal ? 'bad' : ''}`}>{money(pendingTotal)}</span>
+          <span className="card-sub">
+            {requests.length} {requests.length === 1 ? 'request' : 'requests'} pending, not confirmed yet
+          </span>
+          <span className="card-more">See them ›</span>
+        </button>
         {isAdmin && (
           <>
             <div className="card">
               <span className="card-label">Petty cash</span>
-              <span className="card-value">{money(pettyCash)}</span>
+              <span className="card-value">{money(pettyLeft)}</span>
               <span className="card-sub">
+                {money(pettyCash)} − {money(pettyUsed)} used
+                <br />
                 {yearMode ? (
                   `all months of ${periodName}`
                 ) : (
                   <button className="link" onClick={() => setSettingPettyCash(true)}>
-                    {summary.petty_cash === null ? 'Set amount' : 'Change amount'}
+                    Add amount
                   </button>
                 )}
               </span>
@@ -222,7 +263,7 @@ export default function ExpensesPage({ user, month, setMonth }) {
             <h3>By property</h3>
             <span className="muted small">Click a row to filter the list</span>
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap row-scroll" ref={byProperty}>
             <table className="table compact">
               <thead>
                 <tr>
@@ -282,7 +323,7 @@ export default function ExpensesPage({ user, month, setMonth }) {
           {byCategory.length === 0 ? (
             <p className="empty">No expenses in {periodName}.</p>
           ) : (
-            <ul className="bars">
+            <ul className="bars row-scroll" ref={byCategoryBox}>
               {byCategory.map(({ category, amount }) => {
                 const pct = Math.round((amount / (totals.expenses || 1)) * 100);
                 return (
@@ -308,7 +349,7 @@ export default function ExpensesPage({ user, month, setMonth }) {
         </div>
       </section>
 
-      <section className="panel">
+      <section className="panel" id="expense-list">
         <div className="toolbar">
           <select
             value={String(propertyFilter)}
@@ -323,7 +364,7 @@ export default function ExpensesPage({ user, month, setMonth }) {
           </select>
           <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
             <option value="all">All categories</option>
-            {EXPENSE_CATEGORIES.map(([value, label]) => (
+            {builtInCategories(categories).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -390,10 +431,8 @@ export default function ExpensesPage({ user, month, setMonth }) {
 
         {loading ? (
           <p className="empty">Loading…</p>
-        ) : visible.length === 0 ? (
-          <p className="empty">{expenses.length === 0 ? `No expenses recorded for ${periodName}.` : 'No expenses match the filters.'}</p>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap row-scroll" ref={listBox}>
             <table className="table stack">
               <thead>
                 <tr>
@@ -401,13 +440,18 @@ export default function ExpensesPage({ user, month, setMonth }) {
                   <th>Date</th>
                   <th>Property</th>
                   <th>Category</th>
-                  <th>Cost</th>
+                  <th>Title</th>
                   <th className="num">Amount</th>
                   <th>Status</th>
                   <th className="num">Actions</th>
                 </tr>
               </thead>
               <tbody>
+                {visible.length === 0 && (
+                  <tr className="empty-row">
+                    <td colSpan={99}>{expenses.length === 0 ? `No expenses recorded for ${periodName}.` : 'No expenses match the filters.'}</td>
+                  </tr>
+                )}
                 {visible.map((e) => (
                   <tr key={e.id}>
                     {pending.length > 0 && (
@@ -448,7 +492,7 @@ export default function ExpensesPage({ user, month, setMonth }) {
                           Cash
                         </button>
                       )}
-                      {(isAdmin || isWaiting(e)) && (
+                      {(isAdmin || isWaiting(e)) && e.category !== 'withdrawal' && (
                         <button className="link" onClick={() => setEditing(e)}>
                           Modify
                         </button>
@@ -489,7 +533,7 @@ export default function ExpensesPage({ user, month, setMonth }) {
 
       {logOf && <LogModal type="expense" id={logOf.id} name={logOf.description} onClose={() => setLogOf(null)} />}
       {settingPettyCash && (
-        <PettyCashForm monthName={periodName} amount={summary.petty_cash} onSave={savePettyCash} onClose={() => setSettingPettyCash(false)} />
+        <PettyCashForm monthName={periodName} left={pettyLeft} onSave={savePettyCash} onClose={() => setSettingPettyCash(false)} />
       )}
       {addingCategory && <CategoryForm added={categories} onSave={addCategory} onClose={() => setAddingCategory(false)} />}
       {bulkOpen && chosen.length > 0 && <BulkExpenseConfirm expenses={chosen} onSave={confirmSelected} onClose={() => setBulkOpen(false)} />}

@@ -18,7 +18,7 @@ const TABS = [
     ask: 'Cancel the receiving?', effect: 'goes back to Pending. The date, method and note of receiving are removed.' },
 ];
 
-export default function HistoryModal({ isAdmin, property, onClose, onChanged }) {
+export default function HistoryModal({ isAdmin, property, onClose, onChanged, username }) {
   const [payments, setPayments] = useState(null);
   const [tab, setTab] = useState(null);
   const [error, setError] = useState('');
@@ -65,7 +65,7 @@ export default function HistoryModal({ isAdmin, property, onClose, onChanged }) 
 
   // These take the place of the history while open; closing them returns to it
   if (editing?.status === 'pending') return <ReceiveForm property={property} payment={editing} onSave={save} onClose={() => setEditing(null)} />;
-  if (editing) return <PaymentForm property={property} payment={editing} onSave={save} onClose={() => setEditing(null)} />;
+  if (editing) return <PaymentForm property={property} payment={editing} username={username} onSave={save} onClose={() => setEditing(null)} />;
   if (logOf) {
     return (
       <LogModal type="payment" id={logOf.id} name={`${property.name}, ${monthLabel(logOf.period)}`} onClose={() => setLogOf(null)} />
@@ -86,8 +86,6 @@ export default function HistoryModal({ isAdmin, property, onClose, onChanged }) 
       )}
       {!payments ? (
         <p className="muted">Loading…</p>
-      ) : rows.length === 0 ? (
-        <p className="empty">Nothing {shown.label.toLowerCase()}.</p>
       ) : (
         <>
           <div className="table-wrap">
@@ -104,6 +102,11 @@ export default function HistoryModal({ isAdmin, property, onClose, onChanged }) 
               </tr>
             </thead>
             <tbody>
+              {rows.length === 0 && (
+                <tr className="empty-row">
+                  <td colSpan={99}>Nothing {shown.label.toLowerCase()}.</td>
+                </tr>
+              )}
               {rows.map((p) => (
                 <tr key={p.id}>
                   <td className="strong">{monthLabel(p.period)}</td>

@@ -17,8 +17,8 @@ function oneOf(value, allowed, name) {
 router.get('/', handle(async (req, res) => {
   const { type, id, user_id, action, before } = req.query;
   const entries = await getStore().listActivity({
-    record_type: oneOf(type, ['property', 'tenant', 'payment', 'expense', 'account'], 'type'),
-    action: oneOf(action, ['create', 'read', 'update', 'delete', 'login', 'logout', 'failed'], 'action'),
+    record_type: oneOf(type, ['property', 'tenant', 'payment', 'expense', 'category', 'petty_cash', 'staff', 'account'], 'type'),
+    action: oneOf(action, ['create', 'read', 'update', 'delete', 'login', 'logout', 'failed', 'import', 'reset', 'sample', 'export', 'password'], 'action'),
     record_id: id && parseId(id),
     user_id: user_id && parseId(user_id),
     before: before && parseId(before),

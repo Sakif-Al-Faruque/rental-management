@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from '../api.js';
 import Modal from './Modal.jsx';
 import ExpenseStatus from './ExpenseStatus.jsx';
 import { CATEGORY_LABEL, money, monthLabel, todayInBangladesh } from '../utils.js';
@@ -11,6 +12,11 @@ export default function ExpensePreview({ expense, cash, onDecide, onClose }) {
   const [date, setDate] = useState(null); // the future date; null until "Later" is chosen
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [cashLeft, setCashLeft] = useState(); // with cash: the petty cash left in the expense's month; null if none is set
+  useEffect(() => {
+    if (cash) api.pettyCash(expense.spent_on.slice(0, 7)).then((r) => setCashLeft(r.left), (e) => setError(e.message));
+  }, [cash, expense.spent_on]);
+  const noCash = cash && cashLeft !== undefined && (cashLeft === null || expense.amount > cashLeft);
 
   async function decide(decision) {
     setBusy(true);
@@ -41,6 +47,7 @@ export default function ExpensePreview({ expense, cash, onDecide, onClose }) {
       ),
     ],
     ['Status', <ExpenseStatus status={expense.status} />],
+    ...(cash ? [['Petty cash left', cashLeft === undefined ? '…' : cashLeft === null ? 'Not set for this month' : <strong className={noCash ? 'bad' : 'good'}>{money(cashLeft)}</strong>]] : []),
   ];
 
   return (
@@ -55,6 +62,13 @@ export default function ExpensePreview({ expense, cash, onDecide, onClose }) {
       </dl>
       {date === null ? (
         <>
+          {noCash && !error && (
+            <p className="form-error" role="alert">
+              {cashLeft === null
+                ? 'No petty cash is set for this month, so this expense can’t be paid from it.'
+                : `Not enough petty cash: ${money(Math.max(0, cashLeft))} is left, but this expense is ${money(expense.amount)}.`}
+            </p>
+          )}
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="form-actions">
             {cash ? (
@@ -66,7 +80,7 @@ export default function ExpensePreview({ expense, cash, onDecide, onClose }) {
                 Later
               </button>
             )}
-            <button type="button" className="btn btn-receive" onClick={() => decide({ status: 'confirmed', ...(cash && { petty_cash: true }) })} disabled={busy}>
+            <button type="button" className="btn btn-receive" onClick={() => decide({ status: 'confirmed', ...(cash && { petty_cash: true }) })} disabled={busy || noCash || (cash && cashLeft === undefined)}>
               Confirm
             </button>
           </div>

@@ -1,18 +1,20 @@
 import { useState } from 'react';
 import Modal from './Modal.jsx';
+import { money } from '../utils.js';
 
-// Sets the petty cash of a month and the ones after it. amount: what it is now, null if it was never set
-export default function PettyCashForm({ monthName, amount, onSave, onClose }) {
-  const [value, setValue] = useState(amount ?? '');
+// Adds to the petty cash left in a month. left: what is left now
+export default function PettyCashForm({ monthName, left, onSave, onClose }) {
+  const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const added = Number(value) > 0 ? Math.round(Number(value) * 100) / 100 : 0;
 
   async function submit(e) {
     e.preventDefault();
     setSaving(true);
     setError('');
     try {
-      await onSave(Number(value));
+      await onSave(added);
     } catch (err) {
       setError(err.message);
       setSaving(false);
@@ -20,20 +22,22 @@ export default function PettyCashForm({ monthName, amount, onSave, onClose }) {
   }
 
   return (
-    <Modal title={`Petty cash for ${monthName}`} onClose={onClose}>
+    <Modal title={`Add petty cash for ${monthName}`} onClose={onClose}>
       <form onSubmit={submit} className="form">
         <label>
-          Amount
-          <input required autoFocus type="number" min="0" step="0.01" value={value} onChange={(e) => setValue(e.target.value)} />
+          Amount to add
+          <input required autoFocus type="number" min="0.01" step="0.01" value={value} onChange={(e) => setValue(e.target.value)} />
         </label>
-        <p className="hint small">Taken from the rent received, every month from {monthName} on until you change it.</p>
+        <p className="hint small">
+          {money(left)} left + {money(added)} = <strong>{money(Math.round((left + added) * 100) / 100)}</strong> petty cash. What was used counts from ৳0 again. Taken from the rent received.
+        </p>
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="form-actions">
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving…' : 'Save'}
+          <button type="submit" className="btn btn-primary" disabled={saving || !added}>
+            {saving ? 'Adding…' : 'Add'}
           </button>
         </div>
       </form>

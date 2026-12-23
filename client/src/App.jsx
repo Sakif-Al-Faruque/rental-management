@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { currentMonth } from './utils.js';
 import Footer from './components/Footer.jsx';
+import Logo, { APP_NAME } from './components/Logo.jsx';
 import UserMenu from './components/UserMenu.jsx';
 import Cover from './components/Cover.jsx';
 import AuthPage from './pages/AuthPage.jsx';
@@ -12,17 +13,20 @@ import RentPage from './pages/RentPage.jsx';
 import TenantsPage from './pages/TenantsPage.jsx';
 import ExpensesPage from './pages/ExpensesPage.jsx';
 import PnlPage from './pages/PnlPage.jsx';
+import SettingsPage from './pages/SettingsPage.jsx';
 
 // A page with a parent is opened from that page instead of the top menu.
 // The first page a user may open is where they start: the dashboard for the admin, Rent for staff
 const PAGES = [
   { id: 'dashboard', label: 'Dashboard', icon: '🧭', adminOnly: true },
   { id: 'rent', label: 'Rent', icon: '💰' },
-  { id: 'tenants', label: 'Tenants', parent: 'rent' },
+  // Staff see only Rent and Expenses
+  { id: 'tenants', label: 'Tenants', parent: 'rent', adminOnly: true },
   { id: 'expenses', label: 'Expenses', icon: '🧾' },
-  { id: 'pnl', label: 'Profit & Loss', icon: '📈' },
+  { id: 'pnl', label: 'Profit & Loss', icon: '📈', adminOnly: true },
   { id: 'staff', label: 'Staff', icon: '👥', adminOnly: true },
-  { id: 'log', label: 'Log', icon: '🕓', adminOnly: true },
+  { id: 'log', label: 'Log', adminOnly: true, inMenu: false }, // opened from the profile menu
+  { id: 'settings', label: 'Settings', adminOnly: true, inMenu: false }, // opened from the profile menu
 ];
 
 // The page lives in the URL hash (#rent, #expenses) so refresh and back/forward work
@@ -31,7 +35,7 @@ const readHash = () => window.location.hash.replace('#', '');
 export default function App() {
   const [hash, setHash] = useState(readHash);
   const [month, setMonth] = useState(currentMonth()); // shared, so switching pages keeps the month
-  const [location, setLocation] = useState(''); // shared by Rent and Tenants; empty = every location
+  const [location, setLocation] = useState(''); // shared by Rent, Tenants and Expenses; empty = every location
   const [db, setDb] = useState(null); // { connected, mode, error } from /api/health
   const [apiDown, setApiDown] = useState(false);
   const [auth, setAuth] = useState(null); // { user, adminExists } from /api/auth/status
@@ -50,7 +54,7 @@ export default function App() {
     const onHash = () => {
       setHash(readHash());
       if (readHash() !== 'rent') setFocusId(null);
-      if (!['rent', 'tenants'].includes(readHash())) setLocation('');
+      if (!['rent', 'tenants', 'expenses'].includes(readHash())) setLocation('');
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -131,11 +135,11 @@ export default function App() {
         <nav className="navbar">
           <div className="navbar-inner">
             <a className="brand" href={`#${pages[0]?.id ?? 'login'}`}>
-              🏢 Rental Manager
+              <Logo /> {APP_NAME}
             </a>
             {user && (
               <div className="nav-links">
-                {pages.filter((p) => !p.parent).map((p) => (
+                {pages.filter((p) => !p.parent && p.inMenu !== false).map((p) => (
                   <a key={p.id} href={`#${p.id}`} className={menuPage === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}>
                     <span aria-hidden="true">{p.icon}</span> {p.label}
                   </a>
@@ -183,8 +187,10 @@ export default function App() {
             <RentPage user={user} focusId={focusId} month={month} setMonth={setMonth} location={location} setLocation={setLocation} />
           ) : page === 'tenants' ? (
             <TenantsPage user={user} location={location} setLocation={setLocation} />
+          ) : page === 'settings' ? (
+            <SettingsPage user={user} />
           ) : page === 'expenses' ? (
-            <ExpensesPage user={user} month={month} setMonth={setMonth} />
+            <ExpensesPage user={user} month={month} setMonth={setMonth} location={location} setLocation={setLocation} />
           ) : (
             <PnlPage month={month} setMonth={setMonth} />
           )}

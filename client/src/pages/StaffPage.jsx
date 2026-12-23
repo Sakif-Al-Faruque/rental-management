@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import UserFields, { EMPTY_USER } from '../components/UserFields.jsx';
 import FilePicker from '../components/FilePicker.jsx';
+import { LOCATION_LABEL, LOCATIONS } from '../utils.js';
 import PasswordModal from '../components/PasswordModal.jsx';
 import { Avatar } from '../components/UserMenu.jsx';
 
@@ -21,6 +22,7 @@ export default function StaffPage() {
   const [staff, setStaff] = useState(null);
   const [form, setForm] = useState(EMPTY_USER);
   const [photo, setPhoto] = useState('');
+  const [location, setLocation] = useState(''); // where the staff member works
   const [photoName, setPhotoName] = useState('');
   const [photoError, setPhotoError] = useState('');
   const [error, setError] = useState('');
@@ -69,9 +71,10 @@ export default function StaffPage() {
     setError('');
     setCreated('');
     try {
-      const user = await api.createStaff({ ...form, photo });
+      const user = await api.createStaff({ ...form, photo, location });
       setCreated(user.username);
       setForm(EMPTY_USER);
+      setLocation('');
       setPhoto('');
       setPhotoName('');
       fileRef.current.value = '';
@@ -109,6 +112,19 @@ export default function StaffPage() {
           <h3>Create staff account</h3>
           <form className="form" onSubmit={submit}>
             <UserFields form={form} setForm={setForm} />
+            <label>
+              Location
+              <select required value={location} onChange={(e) => setLocation(e.target.value)}>
+                <option value="" disabled>
+                  Select the location
+                </option>
+                {LOCATIONS.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <FilePicker
               label="Photo"
               types="JPG, PNG or WebP, under 10 KB"
@@ -147,6 +163,7 @@ export default function StaffPage() {
                   <tr>
                     <th>Staff</th>
                     <th>Phone</th>
+                    <th>Location</th>
                     <th className="num">Actions</th>
                   </tr>
                 </thead>
@@ -163,6 +180,7 @@ export default function StaffPage() {
                         </div>
                       </td>
                       <td data-label="Phone">{u.phone}</td>
+                      <td data-label="Location">{LOCATION_LABEL[u.location] ?? <span className="muted">—</span>}</td>
                       <td className="num actions">
                         <button className="link" onClick={() => setResetting(u)}>
                           New password

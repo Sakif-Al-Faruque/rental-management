@@ -14,6 +14,10 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request('/health'),
+  checkData: (file) => request('/data/check', { method: 'POST', body: file }),
+  loadSampleData: (password) => request('/data/sample', { method: 'POST', body: { password } }),
+  resetData: (password) => request('/data/reset', { method: 'POST', body: { password } }),
+  importData: (file) => request('/data/import', { method: 'POST', body: file }),
   authStatus: () => request('/auth/status'),
   register: (u) => request('/auth/register', { method: 'POST', body: u }),
   login: (c) => request('/auth/login', { method: 'POST', body: c }),
@@ -46,8 +50,10 @@ export const api = {
   decideExpense: (id, d) => request(`/expenses/${id}/decide`, { method: 'POST', body: d }),
   confirmExpenses: (items) => request('/expenses/confirm', { method: 'POST', body: { items } }),
   pettyCash: (period) => request(`/expenses/petty-cash?period=${period}`),
+  addPettyCash: (period, amount) => request('/expenses/petty-cash/add', { method: 'POST', body: { period, amount } }),
   setPettyCash: (period, amount) => request('/expenses/petty-cash', { method: 'PUT', body: { period, amount } }),
   listCategories: () => request('/expenses/categories'),
+  updateCategory: (oldName, category) => request(`/expenses/categories/${encodeURIComponent(oldName)}`, { method: 'PUT', body: category }),
   createCategory: (category) => request('/expenses/categories', { method: 'POST', body: category }),
   deleteExpense: (id) => request(`/expenses/${id}`, { method: 'DELETE' }),
   // query: type, id, user_id, action, before (all optional)

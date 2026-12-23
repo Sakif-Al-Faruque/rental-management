@@ -14,6 +14,7 @@ function WithdrawModal({ profit, monthName, onWithdraw, onClose }) {
 
   async function submit(e) {
     e.preventDefault();
+    if (Number(amount) > profit) return setError(`You can withdraw at most the profit, ${money(profit)}.`);
     setSaving(true);
     setError('');
     try {
@@ -31,8 +32,8 @@ function WithdrawModal({ profit, monthName, onWithdraw, onClose }) {
           {profit < 0 ? 'Loss' : 'Profit'} in {monthName}: <strong className={profit < 0 ? 'loss-text' : 'profit-text'}>{money(Math.abs(profit))}</strong>
         </p>
         <label>
-          Amount to withdraw
-          <input required type="number" inputMode="decimal" min="0.01" max="9999999999" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+          Amount to withdraw <span className="hint">(at most {money(Math.max(0, profit))})</span>
+          <input required type="number" inputMode="decimal" min="0.01" max={Math.max(0.01, profit)} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
         </label>
         <label>
           <span>
@@ -70,6 +71,7 @@ export default function ProfitRing({ monthName, income, expenses, withdrawn, onW
   const [open, setOpen] = useState(false);
   const profit = Math.round((income - expenses) * 100) / 100;
   const loss = profit < 0;
+  const canWithdraw = profit > 0; // only a profit can be withdrawn
   const whole = loss ? expenses : income;
   const share = whole ? Math.abs(profit) / whole : 0;
   const percent = `${Math.round(share * 100)}%`;
@@ -84,19 +86,32 @@ export default function ProfitRing({ monthName, income, expenses, withdrawn, onW
             <circle className="ring-track" cx="104" cy="104" r={R} />
             {share > 0 && <circle className="ring-value" cx="104" cy="104" r={R} strokeDasharray={`${share * LENGTH} ${LENGTH}`} />}
           </svg>
-          <button type="button" onClick={() => setOpen(true)} aria-label={`Withdraw. ${loss ? 'Loss' : 'Profit'} in ${monthName}: ${digits}`}>
+          {/* Nothing to withdraw from a loss */}
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            disabled={!canWithdraw}
+            title={canWithdraw ? undefined : `Nothing to withdraw: ${monthName} has no profit`}
+            aria-label={canWithdraw ? `Withdraw. Profit in ${monthName}: ${digits}` : `${loss ? 'Loss' : 'Profit'} in ${monthName}: ${digits}. Withdrawal is possible only with a profit.`}
+          >
             <span className="ring-result">
               <span className="ring-label">{loss ? 'Loss' : 'Profit'}</span>
               <span className="ring-digits" style={{ fontSize: Math.min(26, 250 / digits.length) }}>
                 {digits}
               </span>
-              <span className="ring-touch">Withdraw</span>
+              {canWithdraw && <span className="ring-touch">Withdraw</span>}
             </span>
-            <span className="ring-withdraw">Withdraw</span>
+            {canWithdraw && <span className="ring-withdraw">Withdraw</span>}
           </button>
         </div>
         <p className="muted small">
           {loss ? `${percent} of expenses not covered by income` : income ? `${percent} of income is profit` : 'No income yet'}
+          {!canWithdraw && (
+            <>
+              <br />
+              Withdrawal is possible only with a profit
+            </>
+          )}
           {withdrawn > 0 && (
             <>
               <br />

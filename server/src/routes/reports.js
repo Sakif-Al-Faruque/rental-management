@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { getStore } from '../store/index.js';
 import { HttpError } from '../validate.js';
-import { pettyCashIn } from '../store/pettyCash.js';
+import { pettyCashIn, usedSinceAdded } from '../store/pettyCash.js';
 
 const router = Router();
 const handle = (fn) => (req, res, next) => fn(req, res).catch(next);
@@ -37,7 +37,7 @@ router.get('/pnl', handle(async (req, res) => {
     const e = byPeriod.get(period) || { apartment: 0, shop: 0, expenses: {} };
     const incomeTotal = e.apartment + e.shop;
     // No more than was received can be put into the petty cash
-    const left = Math.min(Math.max(0, (pettyCashIn(pettyCash, period) ?? 0) - (e.expenses.petty_cash ?? 0)), incomeTotal);
+    const left = Math.min(Math.max(0, (pettyCashIn(pettyCash, period) ?? 0) - usedSinceAdded(pettyCash, period, e.expenses.petty_cash ?? 0)), incomeTotal);
     const expenseTotal = Object.values(e.expenses).reduce((s, v) => s + v, 0);
     return {
       period,
