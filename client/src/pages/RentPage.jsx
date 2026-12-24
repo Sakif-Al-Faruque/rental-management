@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useRowScroll } from '../useRowScroll.js';
-import { collectorName, dateAndTime, LOCATION_LABEL, METHOD_LABEL, money, monthsDue, ordinal, payMonth, rentStatus, STATUS_LABEL, monthLabel } from '../utils.js';
+import { collectorName, currentMonth, dateAndTime, LOCATION_LABEL, METHOD_LABEL, money, monthsDue, ordinal, payMonth, rentStatus, STATUS_LABEL, monthLabel } from '../utils.js';
 import PropertyForm from '../components/PropertyForm.jsx';
 import PaymentForm from '../components/PaymentForm.jsx';
 import BulkPaymentForm, { BULK_STEPS } from '../components/BulkPaymentForm.jsx';
@@ -116,15 +116,17 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
       if (p.tenant) s.current++;
       if (p.status === 'vacant') continue;
       s.occupied++;
-      // Expected rent = rent of the occupied properties + what earlier months still owed
-      s.rent += p.monthly_rent;
+      // Expected rent = the rent charged for this month + what earlier months still owed. A tenant who moved in
+      // after the 1st is charged from the next month; a month still to come counts its full rent.
+      const rent = p.charge ?? (month > currentMonth() ? p.monthly_rent : 0);
+      s.rent += rent;
       s.previous += p.prev_due ?? 0;
-      s.expected += p.monthly_rent + (p.prev_due ?? 0);
+      s.expected += rent + (p.prev_due ?? 0);
       s.outstanding += p.due_amount;
       if (p.status === 'overdue') s.overdue++;
     }
     return s;
-  }, [rows]);
+  }, [rows, month]);
 
   const visible = rows.filter((p) => {
     if (typeFilter !== 'all' && p.type !== typeFilter) return false;
@@ -271,7 +273,7 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
           <span className="card-label">Properties</span>
           <span className="card-value">{summary.total}</span>
           <span className="card-sub">
-            {summary.apartments} apartments · {summary.shops} shops
+            {summary.apartments} {summary.apartments === 1 ? 'apartment' : 'apartments'} · {summary.shops} {summary.shops === 1 ? 'shop' : 'shops'}
           </span>
         </div>
         <div className="card">

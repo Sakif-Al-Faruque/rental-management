@@ -1,0 +1,15 @@
+{
+  "name": "rent-management-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright end-to-end tests for Rent Management (runs on localhost against a throwaway in-memory copy of the app)",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test --project=headed",
+    "test:headless": "playwright test --project=headless",
+    "report": "playwright show-report report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
+  }
+}

@@ -73,7 +73,8 @@ function RentTotal({ monthName, properties }) {
   const rented = properties.filter((p) => p.status !== 'vacant');
   const collected = properties.reduce((s, p) => s + p.paid_amount, 0);
   const received = properties.reduce((s, p) => s + p.received_amount, 0);
-  const expected = rented.reduce((s, p) => s + p.monthly_rent + (p.prev_due ?? 0), 0); // + what earlier months still owed
+  // this month's rent (none for a tenant who moved in after the 1st) + what earlier months still owed
+  const expected = rented.reduce((s, p) => s + (p.charge ?? 0) + (p.prev_due ?? 0), 0);
   const left = rented.reduce((s, p) => s + p.due_amount, 0);
   const pct = expected ? Math.min(100, Math.round((collected / expected) * 100)) : 0;
   const receivedPct = expected ? Math.min(100, Math.round((received / expected) * 100)) : 0;
