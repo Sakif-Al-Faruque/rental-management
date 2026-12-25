@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { CATEGORY_LABEL, LOCATION_LABEL, money } from '../utils.js';
+import { CATEGORY_LABEL, LOCATION_LABEL, money, monthLabel } from '../utils.js';
 import Modal from './Modal.jsx';
 
 export const ACTIONS = { create: 'Added', read: 'Viewed', update: 'Edited', delete: 'Deleted', login: 'Logged in', logout: 'Logged out', failed: 'Wrong password', import: 'Imported data', reset: 'Deleted all data', sample: 'Loaded sample data', export: 'Exported data', password: 'Password changed' };
@@ -22,6 +22,7 @@ const FIELDS = {
   location: 'Location',
   address: 'Address',
   monthly_rent: 'Rent',
+  rent_from: 'Rent of a month',
   due_day: 'Due day',
   tenant_name: 'Tenant',
   tenant_phone: 'Tenant phone',
@@ -67,6 +68,10 @@ const FIELDS = {
 
 function show(field, value) {
   if (field === 'petty_cash') return value ? 'yes' : 'no';
+  if (field === 'rent_from' && value) {
+    const [month, amount] = String(value).split(': '); // "2026-10: 20000"
+    return `${monthLabel(month)}: ${money(Number(amount))}`;
+  }
   if (value === null || value === '') return 'empty';
   if (['amount', 'monthly_rent', 'advance_rent', 'added'].includes(field)) return money(value);
   if (field === 'location') return LOCATION_LABEL[value] || value;

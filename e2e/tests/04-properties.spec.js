@@ -1,7 +1,8 @@
 import { test, expect } from '../support/fixtures.js';
 import { tc, details } from '../support/testcases.js';
 import { ADMIN, STAFF } from '../support/env.js';
-import { firstOf, thisMonth } from '../support/dates.js';
+import { firstOf, nextMonth, thisMonth } from '../support/dates.js';
+import { archiveDate, tenantsOverTime } from '../support/scenarios.js';
 
 const HASAN = { name: 'Hasan', nid: '1234567890', phone: '01812345678', onboarded_on: firstOf(thisMonth()), company_name: 'Hasan Telecom', company_type: 'Mobile shop' };
 
@@ -57,9 +58,13 @@ test.describe('Properties & tenants', () => {
     await form.getByRole('switch', { name: 'Occupied' }).click();
     await form.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(form).toBeHidden();
+    // A tenant shows until the end of the month they were archived in
+    await expect(app.rent.cell('Shop A-1', 'Tenant')).toContainText('Hasan');
+    await expect(app.rent.archivedBadge('Shop A-1')).toHaveText('Archived');
+    await app.rent.showMonth(nextMonth());
     await expect(app.rent.status('Shop A-1')).toHaveText('Vacant');
     await app.tenants.goto();
-    await expect(app.tenants.status('Hasan')).toHaveText('Past');
+    await expect(app.tenants.status('Hasan')).toHaveText('Archived');
   });
 
   test(tc('TC-021'), details('TC-021'), async ({ app, api }) => {
@@ -154,5 +159,64 @@ test.describe('Properties & tenants', () => {
     await app.tenants.search.fill('1234567890');
     await expect(app.tenants.rows).toHaveCount(1);
     await expect(app.tenants.row('Hasan')).toBeVisible();
+  });
+
+  // ---- A tenant shows from the month they moved in to the month they were archived ----
+  test.describe('tenants over time', () => {
+    test(tc('TC-139'), details('TC-139'), async ({ app, api }) => {
+      const { m, archivedOn } = await tenantsOverTime(api);
+      await app.loginAs(ADMIN, 'rent');
+      for (const month of [m(-3), m(-2)]) {
+        await app.rent.showMonth(month);
+        await expect(app.rent.cell('Lake View 3B', 'Tenant')).toContainText('Rina');
+        await expect(app.rent.archivedBadge('Lake View 3B')).toHaveText('Archived');
+        await expect(app.rent.cell('Lake View 3B', 'Tenant')).toContainText(archiveDate(archivedOn));
+      }
+    });
+
+    test(tc('TC-140'), details('TC-140'), async ({ app, api }) => {
+      const { m } = await tenantsOverTime(api);
+      await app.loginAs(ADMIN, 'rent');
+      for (const month of [m(-1), m(-5)]) {
+        await app.rent.showMonth(month);
+        await expect(app.rent.status('Lake View 3B')).toHaveText('Vacant');
+        await expect(app.rent.cell('Lake View 3B', 'Tenant')).toHaveText('—');
+        await expect(app.rent.cell('Lake View 3B', 'Due rent')).toHaveText('৳0');
+      }
+    });
+
+    test(tc('TC-141'), details('TC-141'), async ({ app, api }) => {
+      const { m } = await tenantsOverTime(api);
+      await app.loginAs(ADMIN, 'rent');
+      await expect(app.rent.cell('Lake View 3B', 'Tenant')).toContainText('Karim');
+      await expect(app.rent.archivedBadge('Lake View 3B')).toHaveCount(0);
+      await app.rent.showMonth(m(-1));
+      await expect(app.rent.cell('Lake View 3B', 'Tenant')).not.toContainText('Karim');
+    });
+
+    test(tc('TC-142'), details('TC-142'), async ({ app, api }) => {
+      const { m } = await tenantsOverTime(api);
+      await app.loginAs(ADMIN, 'rent');
+      await app.rent.filterStatus('Occupied');
+      await app.rent.showMonth(m(-3));
+      await expect(app.rent.row('Lake View 3B')).toBeVisible();
+      await app.rent.showMonth(m(-1));
+      await expect(app.rent.rows).toHaveCount(0);
+      await expect(app.rent.emptyRow).toBeVisible();
+      await app.rent.showMonth(m(0));
+      await expect(app.rent.row('Lake View 3B')).toBeVisible();
+    });
+
+    test(tc('TC-143'), details('TC-143'), async ({ app, api }) => {
+      const { archivedOn } = await tenantsOverTime(api);
+      await app.loginAs(ADMIN, 'tenants');
+      await expect(app.tenants.archived('Rina')).toHaveText(archivedOn);
+      await expect(app.tenants.status('Rina')).toHaveText('Archived');
+      await expect(app.tenants.archived('Karim')).toHaveText('—');
+      await expect(app.tenants.status('Karim')).toHaveText('Current');
+      await app.tenants.show('Archived');
+      await expect(app.tenants.rows).toHaveCount(1);
+      await expect(app.tenants.row('Rina')).toBeVisible();
+    });
   });
 });

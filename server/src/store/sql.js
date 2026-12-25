@@ -6,7 +6,7 @@ import { checkPettyCash } from './pettyCash.js';
 import { bigSample } from './bigSample.js';
 import { importEntry, makeFile, resetEntry, TABLES, USER_COLUMNS, userMapper } from './backup.js';
 import { logEntry, tenantEntry, tenantInfo, dueChanged, NO_DEED, TENANT_CHANGED } from './activity.js';
-import { currentPeriod, duesOf, planCharges } from './dues.js';
+import { currentPeriod, duesOf, planCharges, planRate, rentIn, tenantOfMonth } from './dues.js';
 import { collectionChanged, MOVED, paymentInfo, SENT, STEPS, stepValues, sumOf, undoValues } from './transfers.js';
 import { CATEGORY_EXISTS, checkDecision, checkModify, checkPending } from './requests.js';
 import { FILE_KINDS, makeCode, memoFileName, tenantFileName } from './naming.js';
@@ -194,7 +194,7 @@ export async function createSqlStore(config) {
   }
 }
 
-function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentCharge, Expense, ExpenseFile, Category, PettyCash, User, Session, Activity }) {
+function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentCharge, RentRate, Expense, ExpenseFile, Category, PettyCash, User, Session, Activity }) {
   const MODELS = { property: Property, tenant: Tenant, payment: Payment, expense: Expense };
   const total = [fn('SUM', col('amount')), 'total'];
 
@@ -261,7 +261,8 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
   // values: the new values, or a function that makes them from the row as it is now
   // replaced: fields to log even when their value stays the same
   // first(transaction): runs before anything else, its result goes to values as the third argument
-  const update = (type, id, values, actor, also, replaced = [], first) =>
+  // extra: more { field: [old, new] } for the log entry; values() may still fill it in
+  const update = (type, id, values, actor, also, replaced = [], first, extra = {}) =>
     sequelize.transaction(async (transaction) => {
       const locked = await first?.(transaction);
       const found = await findForChange(type, id, actor, transaction);
@@ -271,6 +272,7 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
       const after = await read(type, id, transaction);
       const entry = logEntry(actor, 'update', type, after, before, after);
       for (const f of replaced) entry.changes[f] = [before[f], after[f]];
+      Object.assign(entry.changes, extra);
       if (Object.keys(entry.changes).length) await log([entry], transaction);
       await also?.(after, transaction);
       return after;
@@ -360,16 +362,18 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
   // All payments count here, also those another user entered: the tenant owes what is really left.
   async function chargeRents(properties, tenants, transaction) {
     const where = { property_id: properties.map((p) => p.id) };
-    const [charges, sums] = await Promise.all([
+    const [charges, sums, rates] = await Promise.all([
       RentCharge.findAll({ where, transaction }),
       Payment.findAll({ attributes: ['property_id', 'period', total], where, group: ['property_id', 'period'], raw: true, transaction }),
+      RentRate.findAll({ where, raw: true, transaction }),
     ]);
     const load = (rows) => Map.groupBy(rows.map(plain), (r) => r.property_id);
     const chargesOf = load(charges);
     const sumsOf = load(sums);
+    const ratesOf = load(rates);
     const tenantOf = new Map(tenants.filter((t) => !t.left_on).map((t) => [t.property_id, t]));
     const about = (p) => ({
-      rent: p.monthly_rent,
+      rent: (period) => rentIn(p, ratesOf.get(p.id) ?? [], period),
       tenant: tenantOf.get(p.id) ?? null,
       charges: chargesOf.get(p.id) ?? [],
       paid: new Map((sumsOf.get(p.id) ?? []).map((r) => [r.period, r.total])),
@@ -389,12 +393,25 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
     }
     // Someone else may be doing the same at this moment: each month is only charged once
     if (added.length) await RentCharge.bulkCreate(added, { ignoreDuplicates: true, transaction });
+    // The rent seen from a month: that of the tenant who lived there then (tenants: all of them, also past ones)
+    about.rentIn = (p, month) => rentIn(p, ratesOf.get(p.id) ?? [], month);
+    about.inMonth = (p, month) => {
+      const now = about(p);
+      return { ...now, tenant: tenantOfMonth(tenants.filter((t) => t.property_id === p.id), now.charges, month) };
+    };
     return about;
   }
-  // A new rent counts from the next 1st, and for this month too as long as nothing is paid for it
-  async function rechargeThisMonth({ id, monthly_rent }, transaction) {
-    const where = { property_id: id, period: currentPeriod() };
-    if (!(await Payment.count({ where, transaction }))) await RentCharge.update({ amount: monthly_rent }, { where, transaction });
+  // Sets the rent `amount` from month `from` (see planRate in dues.js) and returns the property's rent of this month.
+  // extra gets the change for the log.
+  async function saveRate(property, from, amount, extra, transaction) {
+    const where = { property_id: property.id };
+    const [rates, charges] = await Promise.all([RentRate.findAll({ where, raw: true, transaction }), RentCharge.findAll({ where, raw: true, transaction })]);
+    const plan = planRate(property, rates, charges, from, amount);
+    if (!plan) return Number(property.monthly_rent);
+    await RentRate.bulkCreate(plan.set.map((r) => ({ ...r, property_id: property.id })), { updateOnDuplicate: ['amount'], transaction });
+    if (plan.reprice.length) await RentCharge.update({ amount }, { where: { id: plan.reprice.map((c) => c.id) }, transaction });
+    extra.rent_from = plan.change;
+    return plan.current;
   }
 
   // Two properties getting the same ID at the same moment: the database refuses the second, which then gets another
@@ -437,27 +454,33 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
       const tenants = (await Tenant.findAll({ ...related('tenant'), where: { property_id: properties.map((p) => p.id) } })).map(flat);
       const about = await chargeRents(properties.map(plain), tenants);
       const paidBy = Map.groupBy(paid, (r) => r.property_id);
-      return properties.map((p) => ({
-        ...plain(p),
-        ...tenantInfo(tenants.filter((t) => t.property_id === p.id)),
-        ...paymentInfo(paidBy.get(p.id) ?? [], nameOf),
-        ...duesOf({ ...about(p), month }),
-      }));
+      return properties.map((p) => {
+        const rent = about.inMonth(plain(p), month);
+        return {
+          ...plain(p),
+          monthly_rent: about.rentIn(plain(p), month), // the rent of the month on screen
+          current_rent: Number(p.monthly_rent),
+          ...tenantInfo(tenants.filter((t) => t.property_id === p.id), rent.tenant),
+          ...paymentInfo(paidBy.get(p.id) ?? [], nameOf),
+          ...duesOf({ ...rent, month }),
+        };
+      });
     },
     getProperty: async (id, actor) => plain(await Property.findOne({ where: { id, ...own(actor) } })),
-    createProperty: ({ tenant, ...p }, actor) =>
+    createProperty: ({ tenant, rent_from: _, ...p }, actor) =>
       codeRetry(async () => create('property', { ...p, code: await newCode(Property, p, new Date()) }, actor, setTenant(tenant, actor))),
-    updateProperty: (id, { tenant, ...p }, actor) => {
+    // monthly_rent is the rent from the month rent_from on (this month if not given); see planRate in dues.js
+    updateProperty: (id, { tenant, rent_from, monthly_rent, ...p }, actor) => {
+      const extra = {};
       const values = async (row, transaction) => {
         const current = await currentTenant(id, transaction);
-        await chargeRents([plain(row)], current ? [plain(current)] : [], transaction); // at the old rent
-        return row.code || !p.location ? p : { ...p, code: await newCode(Property, p, row.created_at, transaction) };
+        await chargeRents([plain(row)], current ? [plain(current)] : [], transaction); // at the old rents
+        const rent = await saveRate(plain(row), rent_from ?? currentPeriod(), monthly_rent, extra, transaction);
+        const changed = { ...p, monthly_rent: rent };
+        return row.code || !p.location ? changed : { ...changed, code: await newCode(Property, p, row.created_at, transaction) };
       };
-      const also = async (row, transaction) => {
-        await rechargeThisMonth(row, transaction);
-        await setTenant(tenant, actor)(row, transaction);
-      };
-      return codeRetry(() => update('property', id, values, actor, also));
+      const also = (row, transaction) => setTenant(tenant, actor)(row, transaction);
+      return codeRetry(() => update('property', id, values, actor, also, [], undefined, extra));
     },
     deleteProperty: (id, actor) => destroy('property', id, actor),
 
@@ -514,12 +537,12 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
         const found = await Property.findAll({ where: { id: ids, ...own(actor) }, order: ['id'], lock: transaction.LOCK.UPDATE, transaction });
         if (found.length < ids.length) throw new HttpError(404, 'Property not found');
         const properties = new Map(found.map((p) => [p.id, plain(p)]));
-        const tenants = await Tenant.findAll({ where: { property_id: ids, left_on: null }, transaction });
+        const tenants = await Tenant.findAll({ where: { property_id: ids }, transaction }); // past ones too: a past month is theirs
         const about = await chargeRents([...properties.values()], tenants.map(plain), transaction);
         const saved = [];
         for (const p of payments) {
           const property = properties.get(p.property_id);
-          const { due_amount } = duesOf({ ...about(property), month: p.period });
+          const { due_amount } = duesOf({ ...about.inMonth(property, p.period), month: p.period });
           if (due_amount !== p.amount) throw new HttpError(409, dueChanged(property.name));
           saved.push((await Payment.create({ ...p, created_by: actor.id }, { transaction })).id);
         }
@@ -695,12 +718,12 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
     // ---- Data file (see backup.js) ----
     async exportData(actor) {
       const all = (Model, order = [['id', 'ASC']]) => Model.findAll({ order, raw: true });
-      const [users, properties, tenants, payments, rent_charges, expenses, expense_categories, petty_cash, activity_log] = await Promise.all([
+      const [users, properties, tenants, payments, rent_charges, rent_rates, expenses, expense_categories, petty_cash, activity_log] = await Promise.all([
         User.findAll({ where: { role: 'staff' }, order: [['id', 'ASC']], raw: true }),
-        all(Property), all(Tenant), all(Payment), all(RentCharge), all(Expense),
+        all(Property), all(Tenant), all(Payment), all(RentCharge), all(RentRate), all(Expense),
         all(Category, [['name', 'ASC']]), all(PettyCash, [['period', 'ASC']]), all(Activity),
       ]);
-      return makeFile(actor, { users, properties, tenants, payments, rent_charges, expenses, expense_categories, petty_cash, activity_log });
+      return makeFile(actor, { users, properties, tenants, payments, rent_charges, rent_rates, expenses, expense_categories, petty_cash, activity_log });
     },
     // Replaces everything with the file, except the admin's own account. One transaction: all or nothing.
     importData: ({ admin: fileAdmin, tables: T, exportedAt }, actor) =>
@@ -721,7 +744,7 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
         const notIn = (ids) => ({ [Op.notIn]: ids.length ? ids : [0] });
         await TenantFile.destroy({ where: { tenant_id: notIn(keepTenants) }, ...t });
         await ExpenseFile.destroy({ where: { expense_id: notIn(keepExpenses) }, ...t });
-        for (const Model of [Activity, PettyCash, Category, RentCharge, Payment]) await Model.destroy({ where: {}, ...t });
+        for (const Model of [Activity, PettyCash, Category, RentCharge, RentRate, Payment]) await Model.destroy({ where: {}, ...t });
         await Expense.destroy({ where: { id: notIn([...fileExpenses.keys()]) }, ...t });
         await Tenant.destroy({ where: { id: notIn([...fileTenants.keys()]) }, ...t });
         await Property.destroy({ where: { id: notIn(T.properties.map((r) => r.id)) }, ...t });
@@ -749,6 +772,7 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
         await insert(Expense, 'expenses', true);
         await insert(Payment, 'payments');
         await insert(RentCharge, 'rent_charges');
+        await insert(RentRate, 'rent_rates');
         await insert(Category, 'expense_categories');
         await insert(PettyCash, 'petty_cash');
         await insert(Activity, 'activity_log');
@@ -766,7 +790,7 @@ function buildStore(sequelize, { Property, Tenant, TenantFile, Payment, RentChar
     resetData: (actor, sample = false) =>
       sequelize.transaction(async (transaction) => {
         const all = { where: {}, transaction };
-        for (const Model of [TenantFile, ExpenseFile, Activity, PettyCash, Category, RentCharge, Payment, Expense, Tenant, Property]) await Model.destroy(all);
+        for (const Model of [TenantFile, ExpenseFile, Activity, PettyCash, Category, RentCharge, RentRate, Payment, Expense, Tenant, Property]) await Model.destroy(all);
         await User.destroy({ where: { role: 'staff' }, transaction }); // their sessions go with them
         if (sample) {
           // 100 properties with 3 months of rent and expenses (see bigSample.js)

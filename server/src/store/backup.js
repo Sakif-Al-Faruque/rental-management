@@ -23,6 +23,7 @@ export const TABLES = {
     status: 'enum:collected,pending,received', ...TRANSFER, created_by: 'user?', created_at: 'time?',
   },
   rent_charges: { property_id: 'id', tenant_id: 'id', period: 'month', amount: 'money', created_at: 'time?' },
+  rent_rates: { property_id: 'id', period: 'month', amount: 'money', created_at: 'time?' },
   expenses: {
     id: 'id', property_id: 'id?', category: 'str40', amount: 'money', spent_on: 'date', description: 'str255', vendor: 'str120?', petty_cash: 'bool?',
     status: 'enum:pending,confirmed,later?', created_by: 'user?', created_at: 'time?',
@@ -35,6 +36,8 @@ export const TABLES = {
   },
 };
 const MAX_ROWS = 500000;
+// Tables that files from earlier versions don't have: they import as empty
+const ADDED_LATER = new Set(['rent_rates']);
 
 /** A date or time from either store, as text for the file */
 export function timeText(v) {
@@ -134,7 +137,7 @@ export function readFile(file) {
   if (!file.admin || !Number.isInteger(file.admin.id) || !file.tables || typeof file.tables !== 'object') throw bad('parts of it are missing');
   const tables = {};
   for (const [name, spec] of Object.entries(TABLES)) {
-    const t = file.tables[name];
+    const t = file.tables[name] ?? (ADDED_LATER.has(name) ? { columns: Object.keys(spec), rows: [] } : null);
     if (!t || !Array.isArray(t.columns) || !Array.isArray(t.rows)) throw bad(`the table ${name} is missing`);
     if (t.rows.length > MAX_ROWS) throw bad(`the table ${name} has too many rows`);
     for (const c of t.columns) if (!Object.hasOwn(spec, c)) throw bad(`the table ${name} has an unknown column ${c}`);
@@ -166,6 +169,7 @@ export function readFile(file) {
   unique('expense_categories', (r) => r.name.toLowerCase(), 'the category');
   unique('petty_cash', (r) => r.period, 'the petty cash month');
   unique('rent_charges', (r) => `${r.property_id}|${r.period}`, 'the rent charge');
+  unique('rent_rates', (r) => `${r.property_id}|${r.period}`, 'the rent rate');
   const properties = ids('properties'), tenants = ids('tenants');
   const mustHave = (name, key, set, what) => {
     for (const r of tables[name]) if (r[key] !== null && !set.has(r[key])) throw bad(`a row of ${name} belongs to ${what} ${r[key]}, which is not in the file`);
@@ -174,6 +178,7 @@ export function readFile(file) {
   mustHave('payments', 'property_id', properties, 'property');
   mustHave('rent_charges', 'property_id', properties, 'property');
   mustHave('rent_charges', 'tenant_id', tenants, 'tenant');
+  mustHave('rent_rates', 'property_id', properties, 'property');
   mustHave('expenses', 'property_id', properties, 'property');
   return { admin: file.admin, tables, exportedAt: timeText(file.exported_at) };
 }

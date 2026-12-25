@@ -82,8 +82,19 @@ export function tenantEntry(actor, before, after, files = {}) {
   return entry;
 }
 
-/** What the property list shows about tenants. tenants: everyone who has rented this property. */
-export function tenantInfo(tenants) {
+/**
+ * What the property list shows about tenants. tenants: everyone who has rented this property; shown: the tenant of
+ * the month on screen (see tenantOfMonth). tenant is the current one, which the property form edits; tenant_name,
+ * tenant_phone and tenant_left_on are of the month's tenant, so a past month shows who lived there then.
+ */
+export function tenantInfo(tenants, shown) {
   const tenant = tenants.find((t) => !t.left_on) ?? null;
-  return { tenant, tenant_name: tenant?.name ?? null, tenant_phone: tenant?.phone ?? null, tenant_count: tenants.length };
+  const of = shown ? tenants.find((t) => t.id === shown.id) ?? null : null;
+  return {
+    tenant,
+    tenant_name: of?.name ?? null,
+    tenant_phone: of?.phone ?? null,
+    tenant_left_on: of?.left_on ?? null,
+    tenant_count: tenants.length,
+  };
 }

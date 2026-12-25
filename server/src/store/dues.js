@@ -10,6 +10,40 @@ const nextPeriod = (period, step = 1) => {
 
 export const currentPeriod = () => todayInBangladesh().slice(0, 7);
 
+// ---- Rent rates: the rent can differ from month to month ----
+// A rate is the rent of a property from its month on, until the month of the next rate (see models.js). A property
+// without rates has the same rent in every month: its monthly_rent. The first time the rent is changed, the old rent
+// is kept as a rate from ALWAYS, so earlier months keep it.
+export const ALWAYS = '1900-01';
+
+/** The rent of a property in a month. rates: [{ period, amount }] of that property */
+export function rentIn(property, rates, period) {
+  let rate = null;
+  for (const r of rates) if (r.period <= period && (!rate || r.period > rate.period)) rate = r;
+  return Number(rate ? rate.amount : property.monthly_rent);
+}
+
+/**
+ * What setting the rent `amount` from month `from` changes, or null if that month already has this rent.
+ * The rent then holds from `from` until the next later rate, which stays. The rent charged for those months
+ * changes with it, also for months that are paid: what was paid then covers more or less of them.
+ * Returns { set: rates to add or overwrite, reprice: charges whose amount becomes `amount`, current: the rent of this
+ * month afterwards (the property's monthly_rent), change: [old, new] for the log }.
+ */
+export function planRate(property, rates, charges, from, amount, now = currentPeriod()) {
+  const before = rentIn(property, rates, from);
+  if (before === amount) return null;
+  const set = [...(rates.length ? [] : [{ period: ALWAYS, amount: Number(property.monthly_rent) }]), { period: from, amount }];
+  const after = [...rates.filter((r) => !set.some((s) => s.period === r.period)), ...set];
+  const until = after.map((r) => r.period).filter((p) => p > from).sort()[0] ?? '9999-12';
+  return {
+    set,
+    reprice: charges.filter((c) => c.period >= from && c.period < until && Number(c.amount) !== amount),
+    current: rentIn(property, after, now),
+    change: [`${from}: ${before}`, `${from}: ${amount}`],
+  };
+}
+
 // The first month of which the tenant was there on the 1st
 function firstPeriod({ onboarded_on }) {
   if (!onboarded_on) return '0000-00'; // not known: tenants from before this was recorded
@@ -23,9 +57,28 @@ const addedIn = ({ created_at }) => {
 };
 
 /**
- * What to change so that every month up to now is charged. The server may have been asleep on the 1st, so this
+ * The tenant who rented the property in a month: from the month they moved in to the month they were archived,
+ * both included. When one tenant left and the next moved in during the same month, it is the one charged rent for
+ * that month (the one who was there on the 1st); if neither was, the newer one. null if the property was empty.
+ * tenants: everyone who has rented the property; charges: those of the property.
+ */
+export function tenantOfMonth(tenants, charges, month) {
+  const there = tenants.filter((t) => {
+    const from = t.onboarded_on ? String(t.onboarded_on).slice(0, 7) : addedIn(t);
+    return from <= month && (!t.left_on || String(t.left_on).slice(0, 7) >= month);
+  });
+  const charged = charges.find((c) => c.period === month && there.some((t) => t.id === c.tenant_id));
+  if (charged) return there.find((t) => t.id === charged.tenant_id);
+  const start = (t) => String(t.onboarded_on ?? '');
+  return there.sort((a, b) => start(b).localeCompare(start(a)) || b.id - a.id)[0] ?? null;
+}
+
+/**
+ * What to change so that every month up to now is charged, from the tenant's first month (see firstPeriod): the
+ * due rent is everything unpaid since the tenant moved in, also when they were entered into the app later. The server may have been asleep on the 1st, so this
  * runs whenever the rents are read, and before a rent changes.
- * tenant: the current one, or null; charges: those of the property; paid: Map of period -> amount paid for it.
+ * rent(period): the rent of a month (see rentIn); tenant: the current one, or null; charges: those of the property;
+ * paid: Map of period -> amount paid for it.
  * Returns { add: [{ period, amount }], take: [charge], drop: [charge] }; "take" moves a charge to this tenant.
  */
 export function planCharges({ rent, tenant, charges, paid, now = currentPeriod() }) {
@@ -37,19 +90,21 @@ export function planCharges({ rent, tenant, charges, paid, now = currentPeriod()
   const mine = charges.filter((c) => c.tenant_id === tenant.id);
 
   plan.drop = mine.filter((c) => c.period < first); // the onboarding day was corrected
-  for (let period = first > added ? first : added; period <= now; period = nextPeriod(period)) {
+  // From the onboarding month; only a tenant without an onboarding day starts in the month they were added
+  for (let period = tenant.onboarded_on ? first : added; period <= now; period = nextPeriod(period)) {
     const charge = byPeriod.get(period);
-    if (!charge) plan.add.push({ period, amount: rent });
+    if (!charge) plan.add.push({ period, amount: rent(period) });
     else if (charge.tenant_id !== tenant.id) plan.take.push(charge); // charged to a tenant who has left
   }
 
-  // A tenant who was here before the app kept count: go back to the last month that was paid. What is older counts
-  // as settled, because its rent may have been different; for the same reason 90% of today's rent counts as paid.
+  // A tenant without an onboarding day, from before it was recorded: go back to the last month that was paid. What
+  // is older counts as settled, because its rent may have been different; for the same reason 90% of the rent
+  // counts as paid.
   const oldest = [...paid.keys()].sort()[0];
-  if (!mine.length && oldest) {
+  if (!tenant.onboarded_on && !mine.length && oldest) {
     for (let period = nextPeriod(added, -1); period >= first && period >= oldest; period = nextPeriod(period, -1)) {
-      if (byPeriod.has(period) || (paid.get(period) ?? 0) >= rent * 0.9) break;
-      plan.add.push({ period, amount: rent });
+      if (byPeriod.has(period) || (paid.get(period) ?? 0) >= rent(period) * 0.9) break;
+      plan.add.push({ period, amount: rent(period) });
     }
   }
   return plan;

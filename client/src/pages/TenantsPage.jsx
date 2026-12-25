@@ -9,7 +9,7 @@ import { LogModal } from '../components/ActivityList.jsx';
 const STATUS_FILTERS = [
   ['all', 'All'],
   ['current', 'Current'],
-  ['past', 'Past'],
+  ['past', 'Archived'],
 ];
 
 // Everyone who has rented a property. Tenants are added and archived in the property's form on the Rent page.
@@ -95,6 +95,7 @@ export default function TenantsPage({ user, location, setLocation }) {
                   <th>NID / Passport</th>
                   <th>Family / Company</th>
                   <th>Onboarded</th>
+                  <th>Archived</th>
                   <th className="num">Advance</th>
                   <th>Status</th>
                   <th className="num">Actions</th>
@@ -132,10 +133,10 @@ export default function TenantsPage({ user, location, setLocation }) {
                       <td data-label="Family">{t.family_members ?? '—'}</td>
                     )}
                     <td className="nowrap" data-label="Onboarded">{t.onboarded_on ?? '—'}</td>
+                    <td className="nowrap" data-label="Archived">{t.left_on ?? <span className="muted">—</span>}</td>
                     <td className="num" data-label="Advance">{t.advance_rent == null ? '—' : money(t.advance_rent)}</td>
                     <td data-label="Status">
-                      <span className={`badge ${t.left_on ? 'vacant' : 'current'}`}>{t.left_on ? 'Past' : 'Current'}</span>
-                      {t.left_on && <div className="muted small nowrap">left {t.left_on}</div>}
+                      <span className={`badge ${t.left_on ? 'vacant' : 'current'}`}>{t.left_on ? 'Archived' : 'Current'}</span>
                     </td>
                     <td className="num actions">
                       <button className="link" onClick={() => setEditing(t)}>

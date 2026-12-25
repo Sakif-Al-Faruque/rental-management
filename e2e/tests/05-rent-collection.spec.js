@@ -3,6 +3,7 @@ import { tc, details } from '../support/testcases.js';
 import { ADMIN } from '../support/env.js';
 import { downloadsDuring, expectPdf } from '../support/files.js';
 import { lastMonth, today } from '../support/dates.js';
+import { tenantsOverTime } from '../support/scenarios.js';
 
 const INVOICE = /^collection-invoice-CL-\d{8}-\d+\.pdf$/;
 
@@ -164,5 +165,19 @@ test.describe('Rent collection', () => {
     await expect(app.rent.historyTab(history, 'Collected')).toHaveText('Collected (1)');
     await expect(app.rent.historyTab(history, 'Pending')).toHaveText('Pending (1)');
     await expect(app.rent.historyTab(history, 'Received')).toHaveText('Received (0)');
+  });
+
+  test(tc('TC-144'), details('TC-144'), async ({ app, api }) => {
+    const { m } = await tenantsOverTime(api);
+    await app.loginAs(ADMIN, 'rent');
+    await app.rent.showMonth(m(-2));
+    await expect(app.rent.cell('Lake View 3B', 'Due rent')).toHaveText('৳30,000');
+    await expectPdf(await app.rent.collect('Lake View 3B'), INVOICE);
+    await expect(app.rent.paymentForm()).toBeHidden();
+    await expect(app.rent.status('Lake View 3B')).toHaveText('Collected');
+    await expect(app.rent.cell('Lake View 3B', 'Due rent')).toHaveText('৳0');
+    await app.rent.showMonth(m(0));
+    await expect(app.rent.cell('Lake View 3B', 'Tenant')).toContainText('Karim');
+    await expect(app.rent.cell('Lake View 3B', 'Due rent')).toHaveText('৳15,000');
   });
 });

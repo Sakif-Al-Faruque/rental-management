@@ -60,6 +60,9 @@ export class TenantsPage extends BasePage {
   status(name) {
     return this.row(name).locator('td[data-label="Status"] .badge');
   }
+  archived(name) {
+    return this.row(name).locator('td[data-label="Archived"]');
+  }
   async show(label) {
     await this.page.locator('.page-header, .toolbar').getByRole('button', { name: label, exact: true }).first().click();
   }

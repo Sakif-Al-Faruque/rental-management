@@ -1,7 +1,8 @@
 import { test, expect } from '../support/fixtures.js';
 import { tc, details } from '../support/testcases.js';
 import { ADMIN } from '../support/env.js';
-import { dayOfMonth, lastMonth, monthName, thisMonth } from '../support/dates.js';
+import { dayOfMonth, firstOf, lastMonth, monthName, shiftMonth, thisMonth } from '../support/dates.js';
+import { tenantsOverTime } from '../support/scenarios.js';
 
 // Three occupied properties, rents 20,000 + 15,000 + 10,000. The 15,000 one still owes 5,000 from last month.
 // Expected rent = 45,000 + 5,000 = 50,000.
@@ -149,5 +150,53 @@ test.describe('Rent calculations', () => {
     await expect(app.cardValue('Occupied')).toHaveText('2 / 3');
     await expect(app.card('Occupied')).toContainText('1 vacant');
     await expect(app.cardValue('Tenants onboarded')).toHaveText('2');
+  });
+
+  test(tc('TC-145'), details('TC-145'), async ({ app, api }) => {
+    const { m } = await tenantsOverTime(api);
+    await app.loginAs(ADMIN, 'rent');
+    await app.rent.showMonth(m(-3));
+    await expect(app.rent.cell('Lake View 3B', 'Due rent')).toHaveText('৳15,000');
+    await app.rent.showMonth(m(-2));
+    await expect(app.rent.cell('Lake View 3B', 'Due rent')).toHaveText('৳30,000');
+    await expect(app.rent.status('Lake View 3B')).toHaveText('Overdue');
+    // This month is Karim's: Rina's unpaid months are not his
+    await app.rent.showMonth(m(0));
+    await expect(app.rent.cell('Lake View 3B', 'Due rent')).toHaveText('৳15,000');
+    await expect(app.cardValue('Expected rent')).toHaveText('৳15,000');
+  });
+
+  // ---- Due rent: every unpaid month since the onboarding month ----
+  test(tc('TC-146'), details('TC-146'), async ({ app, api }) => {
+    const m = (n) => shiftMonth(thisMonth(), n);
+    await app.loginAs(ADMIN, 'rent');
+    // Entered today, but onboarded three months ago
+    await app.rent.addProperty({
+      name: 'Old Tenant Flat',
+      location: 'DHAKA',
+      rent: 10000,
+      tenant: { name: 'Nasir', nid: '1234567891', phone: '01812345679', onboarded_on: firstOf(m(-3)) },
+    });
+    await expect(app.rent.propertyForm()).toBeHidden();
+    const p = await api.findProperty('Old Tenant Flat');
+    await api.collect(p.id, 10000, { period: m(-2) });
+    await app.page.reload(); // shows the collection made through the API
+    await expect(app.rent.cell('Old Tenant Flat', 'Due rent')).toHaveText('৳30,000');
+    await expect(app.rent.status('Old Tenant Flat')).toHaveText('Overdue');
+    for (const month of [m(-3), m(-1), m(0)]) await expect(app.rent.duesNote).toContainText(monthName(month));
+    await expect(app.rent.duesNote).not.toContainText(monthName(m(-2)));
+    await app.rent.showMonth(m(-1));
+    await expect(app.rent.cell('Old Tenant Flat', 'Due rent')).toHaveText('৳20,000');
+  });
+
+  test(tc('TC-147'), details('TC-147'), async ({ app, api }) => {
+    const m = (n) => shiftMonth(thisMonth(), n);
+    await api.property({ name: 'Mid Month Flat', rent: 10000, tenant: { onboarded_on: `${m(-2)}-15` } });
+    await app.loginAs(ADMIN, 'rent');
+    await expect(app.rent.cell('Mid Month Flat', 'Due rent')).toHaveText('৳20,000');
+    await expect(app.rent.duesNote).toContainText(monthName(m(-1)));
+    await expect(app.rent.duesNote).not.toContainText(monthName(m(-2)));
+    await app.rent.showMonth(m(-2));
+    await expect(app.rent.cell('Mid Month Flat', 'Due rent')).toHaveText('৳0');
   });
 });

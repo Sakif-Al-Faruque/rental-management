@@ -2,7 +2,7 @@ import { useState } from 'react';
 import Modal from './Modal.jsx';
 import ConfirmModal from './ConfirmModal.jsx';
 import { api } from '../api.js';
-import { LOCATIONS } from '../utils.js';
+import { currentMonth, LOCATIONS, money, monthLabel } from '../utils.js';
 import TenantFields, { newTenant, tenantValues } from './TenantFields.jsx';
 
 const EMPTY = {
@@ -15,8 +15,9 @@ const EMPTY = {
   notes: '',
 };
 
-// staffLocation: a staff member's own location, the only one they can add properties in
-export default function PropertyForm({ property, onSave, onClose, onTenantChanged, staffLocation = null }) {
+// staffLocation: a staff member's own location, the only one they can add properties in.
+// month: the month on the Rent page. The form shows that month's rent; a new rent applies from rentFrom on.
+export default function PropertyForm({ property, month = currentMonth(), onSave, onClose, onTenantChanged, staffLocation = null }) {
   // A property that already has a location keeps it; otherwise staff get their own
   const fixedLocation = staffLocation ? property?.location || staffLocation : null;
   const [form, setForm] = useState(() => ({
@@ -30,6 +31,8 @@ export default function PropertyForm({ property, onSave, onClose, onTenantChange
   const [asking, setAsking] = useState(null); // what to do once archiving the tenant is confirmed
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [rentFrom, setRentFrom] = useState(month);
+  const rentChanged = Boolean(property) && form.monthly_rent !== '' && Number(form.monthly_rent) !== Number(property.monthly_rent);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const changeTenant = (values) => setTenant((t) => ({ ...t, ...(typeof values === 'function' ? values(t) : values) }));
@@ -48,6 +51,7 @@ export default function PropertyForm({ property, onSave, onClose, onTenantChange
     onSave({
       ...form,
       monthly_rent: Number(form.monthly_rent),
+      ...(property && { rent_from: rentChanged ? rentFrom : month }), // unchanged: the rent of the month on screen
       due_day: Number(form.due_day),
       tenant: occupied ? { ...tenant, id: current?.id } : null,
     });
@@ -118,6 +122,16 @@ export default function PropertyForm({ property, onSave, onClose, onTenantChange
               <input required type="number" min="1" max="28" value={form.due_day} onChange={set('due_day')} />
             </label>
           </div>
+          {property && <p className="hint small">Rent of {monthLabel(month)}. The rent can differ from month to month.</p>}
+          {rentChanged && (
+            <label>
+              Rent applies from
+              <input required type="month" value={rentFrom} onChange={(e) => e.target.value && setRentFrom(e.target.value)} />
+              <span className="hint small">
+                {money(Number(form.monthly_rent))} from {monthLabel(rentFrom)} until the next rent change. The due rent of those months changes with it.
+              </span>
+            </label>
+          )}
           <div className="occupancy">
             <span className={occupied ? 'muted' : 'strong'}>Vacant</span>
             <button

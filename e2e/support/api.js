@@ -175,6 +175,35 @@ export class Api {
     await this.importFile(file);
   }
 
+  /**
+   * Gives a vacant property the tenants it had: stays = [{ name, from: 'YYYY-MM-DD', left: 'YYYY-MM-DD' or none }].
+   * A tenant who has left is charged the rent of every month they were there on the 1st, as the app did at the
+   * time; the current one (no left) is charged by the app itself. Done through export and import, the only way to
+   * make a past tenant. Returns the tenants' ids.
+   */
+  async tenantHistory(property, stays) {
+    const file = await this.exportFile();
+    const T = file.tables;
+    const col = (table, name) => T[table].columns.indexOf(name);
+    const put = (table, values) => T[table].rows.push(T[table].columns.map((c) => values[c] ?? null));
+    const time = (day) => `${day}T00:00:00.000Z`;
+    const first = stays.map((s) => s.from).sort()[0];
+    for (const row of T.properties.rows) if (row[col('properties', 'id')] === property.id) row[col('properties', 'created_at')] = time(first);
+    let id = Math.max(0, ...T.tenants.rows.map((r) => r[col('tenants', 'id')]));
+    const ids = [];
+    for (const s of stays) {
+      ids.push(++id);
+      put('tenants', { id, property_id: property.id, name: s.name, nid: String(2000000000 + id), phone: '01822222222', onboarded_on: s.from, left_on: s.left ?? null, created_at: time(s.from) });
+      if (!s.left) continue;
+      const start = s.from.endsWith('-01') ? s.from.slice(0, 7) : shiftMonth(s.from.slice(0, 7), 1);
+      for (let m = start; m <= s.left.slice(0, 7); m = shiftMonth(m, 1)) {
+        put('rent_charges', { property_id: property.id, tenant_id: id, period: m, amount: property.monthly_rent, created_at: time(firstOf(m)) });
+      }
+    }
+    await this.importFile(file);
+    return ids;
+  }
+
   async dispose() {
     for (const other of this.others ?? []) await other.dispose();
     await this.ctx.dispose();

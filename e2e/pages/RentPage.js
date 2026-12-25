@@ -18,11 +18,20 @@ export class RentPage extends BasePage {
     this.duesNote = page.locator('section.dues-note');
     this.duesMore = page.getByRole('button', { name: /^Show more/ });
     this.locationToggle = page.getByRole('group', { name: 'Location' });
+    this.monthInput = page.locator('main input[type="month"]').first();
   }
 
   async goto() {
     await this.open('rent');
     await expect(this.heading).toHaveText('Rent collection');
+  }
+
+  /** Shows another month (YYYY-MM) and waits for its rents */
+  async showMonth(month) {
+    const loaded = this.page.waitForResponse((r) => r.url().includes(`/api/properties?month=${month}`) && r.ok());
+    await this.monthInput.fill(month);
+    await loaded;
+    await expect(this.monthInput).toHaveValue(month);
   }
 
   // ---- The table ----
@@ -34,6 +43,10 @@ export class RentPage extends BasePage {
   }
   status(name) {
     return this.cell(name, 'Status').locator('.badge');
+  }
+  /** The tenant cell's "Archived" badge, shown when the month's tenant has been archived */
+  archivedBadge(name) {
+    return this.cell(name, 'Tenant').locator('.badge');
   }
   rowButton(name, label) {
     return this.row(name).getByRole('button', { name: label, exact: true });

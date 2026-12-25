@@ -82,6 +82,17 @@ export function defineModels(sequelize) {
     indexes: [{ name: 'idx_rent_charges_period', unique: true, fields: ['property_id', 'period'] }],
   });
 
+  // The rent of a property from this month on, until its next row (see rentIn in dues.js). A property without rows
+  // has the same rent, its monthly_rent, in every month.
+  const RentRate = sequelize.define('rent_rate', {
+    period: { type: DataTypes.STRING(7), allowNull: false }, // YYYY-MM; 1900-01 for the rent from before the first change
+    amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+  }, {
+    ...options,
+    tableName: 'rent_rates',
+    indexes: [{ name: 'idx_rent_rates_period', unique: true, fields: ['property_id', 'period'] }],
+  });
+
   const Expense = sequelize.define('expense', {
     category: { type: DataTypes.STRING(40), allowNull: false },
     amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
@@ -169,11 +180,12 @@ export function defineModels(sequelize) {
   Tenant.hasMany(TenantFile, { as: 'files', foreignKey: { name: 'tenant_id', allowNull: false }, onDelete: 'CASCADE' });
   Payment.belongsTo(Property, { as: 'property', foreignKey: { name: 'property_id', allowNull: false }, onDelete: 'CASCADE' });
   RentCharge.belongsTo(Property, { as: 'property', foreignKey: { name: 'property_id', allowNull: false }, onDelete: 'CASCADE' });
+  RentRate.belongsTo(Property, { as: 'property', foreignKey: { name: 'property_id', allowNull: false }, onDelete: 'CASCADE' });
   RentCharge.belongsTo(Tenant, { as: 'tenant', foreignKey: { name: 'tenant_id', allowNull: false }, onDelete: 'CASCADE' });
   Expense.belongsTo(Property, { as: 'property', foreignKey: { name: 'property_id', allowNull: true }, onDelete: 'CASCADE' });
 
   ExpenseFile.belongsTo(Expense, { as: 'expense', foreignKey: { name: 'expense_id', allowNull: false }, onDelete: 'CASCADE' });
   Expense.hasOne(ExpenseFile, { as: 'memo', foreignKey: { name: 'expense_id', allowNull: false }, onDelete: 'CASCADE' });
 
-  return { Property, Tenant, TenantFile, Payment, RentCharge, Expense, ExpenseFile, Category, PettyCash, User, Session, Activity };
+  return { Property, Tenant, TenantFile, Payment, RentCharge, RentRate, Expense, ExpenseFile, Category, PettyCash, User, Session, Activity };
 }

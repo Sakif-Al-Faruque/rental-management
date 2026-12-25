@@ -35,12 +35,16 @@ export function parseProperty(body = {}) {
   if (!Number.isFinite(rent) || rent < 0) throw new HttpError(400, 'Monthly rent must be a positive number');
   const dueDay = Number(body.due_day ?? 5);
   if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 28) throw new HttpError(400, 'Due day must be between 1 and 28');
+  // The month from which monthly_rent is the rent (when editing); without it, this month
+  const rentFrom = body.rent_from ?? undefined;
+  if (rentFrom !== undefined && !MONTH_RE.test(rentFrom)) throw new HttpError(400, 'The month the rent applies from must be YYYY-MM');
   return {
     name: name.slice(0, 120),
     type: body.type,
     location,
     address: (trimOrNull(body.address) || '').slice(0, 255),
     monthly_rent: rent,
+    rent_from: rentFrom,
     due_day: dueDay,
     notes: trimOrNull(body.notes),
     tenant: body.tenant === undefined ? undefined : parseTenant(body.tenant),

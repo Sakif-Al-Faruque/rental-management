@@ -61,6 +61,9 @@ function DuesList({ rows }) {
   );
 }
 
+// "15 Mar 2026": the day a past tenant was archived
+const archivedOn = (day) => new Date(`${day}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
 export default function RentPage({ user, focusId, month, setMonth, location, setLocation }) {
   const isAdmin = user.role === 'admin'; // staff see only their own rows and can't delete; the server enforces both
   const [properties, setProperties] = useState([]);
@@ -466,6 +469,11 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
                         <>
                           <div>{p.tenant_name}</div>
                           <div className="muted small">{p.tenant_phone}</div>
+                          {p.tenant_left_on && (
+                            <div className="muted small nowrap">
+                              <span className="badge vacant">Archived</span> {archivedOn(p.tenant_left_on)}
+                            </div>
+                          )}
                         </>
                       ) : (
                         <span className="muted">—</span>
@@ -543,7 +551,7 @@ export default function RentPage({ user, focusId, month, setMonth, location, set
         )}
       </section>
 
-      {editing && <PropertyForm property={editing.id ? editing : null} staffLocation={isAdmin ? null : user.location || null} onSave={saveProperty} onClose={() => setEditing(null)} onTenantChanged={load} />}
+      {editing && <PropertyForm property={editing.id ? editing : null} month={month} staffLocation={isAdmin ? null : user.location || null} onSave={saveProperty} onClose={() => setEditing(null)} onTenantChanged={load} />}
       {paying && <PaymentForm property={paying} month={month} onSave={savePayment} onClose={() => setPaying(null)} />}
       {bulk && (
         <BulkPaymentForm

@@ -3,7 +3,7 @@
 import { HttpError, todayInBangladesh } from '../validate.js';
 import { collectionChanged, MOVED, paymentInfo, SENT, STEPS, stepValues, sumOf, undoValues, UNSENT } from './transfers.js';
 import { canSee, logEntry, tenantEntry, tenantInfo, dueChanged, NO_DEED, TENANT_CHANGED } from './activity.js';
-import { currentPeriod, duesOf, planCharges } from './dues.js';
+import { currentPeriod, duesOf, planCharges, planRate, rentIn, tenantOfMonth } from './dues.js';
 import { checkPettyCash, paidFromPettyCash } from './pettyCash.js';
 import { bigSample } from './bigSample.js';
 import { importEntry, makeFile, resetEntry, USER_COLUMNS, userMapper } from './backup.js';
@@ -22,6 +22,7 @@ export function createMemoryStore() {
   let files = []; // { tenant_id, kind, file_name, data }
   let payments = [];
   let charges = []; // { property_id, tenant_id, period, amount }, see dues.js
+  let rates = []; // { property_id, period, amount }: the rent from a month on (see rentIn in dues.js)
   let nextPropertyId = 1;
   let nextPaymentId = 1;
   let expenses = [];
@@ -88,7 +89,8 @@ export function createMemoryStore() {
     return result;
   };
   // change(), if given, makes more changes that belong to this one; replaced: see sql.js
-  const update = (type, rows, id, values, actor, change, replaced = []) => {
+  // extra: more { field: [old, new] } for the log entry
+  const update = (type, rows, id, values, actor, change, replaced = [], extra = {}) => {
     const row = rows.find((x) => x.id === id && canSee(actor, x));
     if (!row) return null;
     const before = full(type, row);
@@ -97,6 +99,7 @@ export function createMemoryStore() {
     const after = full(type, row);
     const entry = logEntry(actor, 'update', type, after, before, after);
     for (const f of replaced) entry.changes[f] = [before[f], after[f]];
+    Object.assign(entry.changes, extra);
     if (Object.keys(entry.changes).length) addActivity([entry]);
     return after;
   };
@@ -151,11 +154,18 @@ export function createMemoryStore() {
     addActivity([logEntry(actor, 'create', 'tenant', fullTenant(row), {}, fullTenant(row))]);
   };
 
+  const ratesOf = (property_id) => rates.filter((r) => r.property_id === property_id);
   // See chargeRents in sql.js
   const aboutRent = (p) => {
     const paid = new Map();
     for (const x of payments) if (x.property_id === p.id) paid.set(x.period, (paid.get(x.period) ?? 0) + x.amount);
-    return { rent: p.monthly_rent, tenant: currentTenant(p.id) ?? null, charges: charges.filter((c) => c.property_id === p.id), paid };
+    const own = ratesOf(p.id);
+    return { rent: (period) => rentIn(p, own, period), tenant: currentTenant(p.id) ?? null, charges: charges.filter((c) => c.property_id === p.id), paid };
+  };
+  // The rent seen from a month: that of the tenant who lived there then
+  const rentInMonth = (p, month) => {
+    const now = aboutRent(p);
+    return { ...now, tenant: tenantOfMonth(tenants.filter((t) => t.property_id === p.id), now.charges, month) };
   };
   const chargeRent = (p) => {
     const now = aboutRent(p);
@@ -172,31 +182,39 @@ export function createMemoryStore() {
         .filter((p) => canSee(actor, p))
         .map((p) => {
           const paid = payments.filter((x) => x.property_id === p.id && x.period === month && canSee(actor, x));
+          const about = rentInMonth(p, month);
           return {
             ...p,
-            ...tenantInfo(tenants.filter((t) => t.property_id === p.id).map(fullTenant)),
+            monthly_rent: rentIn(p, ratesOf(p.id), month), // the rent of the month on screen
+            current_rent: p.monthly_rent,
+            ...tenantInfo(tenants.filter((t) => t.property_id === p.id).map(fullTenant), about.tenant),
             ...paymentInfo(paid, userName),
-            ...duesOf({ ...aboutRent(p), month }),
+            ...duesOf({ ...about, month }),
           };
         })
         .sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     },
     getProperty: async (id, actor) => copy(properties.find((p) => p.id === id && canSee(actor, p))),
-    async createProperty({ tenant, ...p }, actor) {
+    async createProperty({ tenant, rent_from: _, ...p }, actor) {
       checkTenant(tenant, null);
       const row = create('property', properties, nextPropertyId++, { code: newCode(p), ...p }, actor);
       setTenant(row.id, tenant, actor);
       return row;
     },
-    async updateProperty(id, { tenant, ...p }, actor) {
-      if (!properties.some((x) => x.id === id && canSee(actor, x))) return null;
+    // monthly_rent is the rent from the month rent_from on (this month if not given); see planRate in dues.js
+    async updateProperty(id, { tenant, rent_from, monthly_rent, ...p }, actor) {
+      const property = properties.find((x) => x.id === id && canSee(actor, x));
+      if (!property) return null;
       checkTenant(tenant, currentTenant(id));
-      chargeRent(properties.find((x) => x.id === id)); // at the old rent
-      const row = update('property', properties, id, p, actor);
-      const now = currentPeriod();
-      if (!payments.some((x) => x.property_id === id && x.period === now)) {
-        for (const c of charges) if (c.property_id === id && c.period === now) c.amount = p.monthly_rent;
-      }
+      chargeRent(property); // at the old rents
+      const from = rent_from ?? currentPeriod();
+      const plan = planRate(property, ratesOf(id), charges.filter((c) => c.property_id === id), from, monthly_rent);
+      const row = update('property', properties, id, { ...p, monthly_rent: plan ? plan.current : property.monthly_rent }, actor, () => {
+        if (!plan) return;
+        rates = rates.filter((r) => r.property_id !== id || !plan.set.some((s) => s.period === r.period));
+        rates.push(...plan.set.map((s) => ({ ...s, property_id: id })));
+        for (const c of plan.reprice) c.amount = monthly_rent;
+      }, [], plan ? { rent_from: plan.change } : {});
       setTenant(id, tenant, actor);
       return row;
     },
@@ -212,6 +230,7 @@ export function createMemoryStore() {
       files = files.filter((f) => tenants.some((t) => t.id === f.tenant_id));
       payments = payments.filter((x) => x.property_id !== id);
       charges = charges.filter((x) => x.property_id !== id);
+      rates = rates.filter((x) => x.property_id !== id);
       expenses = expenses.filter((x) => x.property_id !== id);
       memos = memos.filter((m) => expenses.some((x) => x.id === m.expense_id));
       return true;
@@ -253,7 +272,7 @@ export function createMemoryStore() {
         const property = properties.find((x) => x.id === p.property_id && canSee(actor, x));
         if (!property) throw new HttpError(404, 'Property not found');
         chargeRent(property);
-        if (duesOf({ ...aboutRent(property), month: p.period }).due_amount !== p.amount) throw new HttpError(409, dueChanged(property.name));
+        if (duesOf({ ...rentInMonth(property, p.period), month: p.period }).due_amount !== p.amount) throw new HttpError(409, dueChanged(property.name));
       }
       const rows = list.map((p) => create('payment', payments, nextPaymentId++, { ...p, ...UNSENT }, actor));
       return { count: rows.length, payments: rows };
@@ -410,7 +429,7 @@ export function createMemoryStore() {
     async exportData(actor) {
       return makeFile(actor, {
         users: users.filter((u) => u.role === 'staff'),
-        properties, tenants, payments, rent_charges: charges, expenses,
+        properties, tenants, payments, rent_charges: charges, rent_rates: rates, expenses,
         expense_categories: categories,
         petty_cash: [...pettyCash].map(([period, v]) => ({ period, ...v })),
         activity_log: activity,
@@ -443,6 +462,7 @@ export function createMemoryStore() {
       tenants = rows('tenants');
       payments = rows('payments');
       charges = rows('rent_charges').map(({ created_at, ...c }) => c);
+      rates = rows('rent_rates').map(({ created_at, ...r }) => r);
       expenses = rows('expenses');
       categories.splice(0, categories.length, ...rows('expense_categories').map(({ name, petty_cash, replaces }) => ({ name, petty_cash, replaces })));
       pettyCash.clear();
@@ -463,6 +483,7 @@ export function createMemoryStore() {
       files = [];
       payments = [];
       charges = [];
+      rates = [];
       expenses = [];
       memos = [];
       categories.splice(0);
